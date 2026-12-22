@@ -1,0 +1,140 @@
+<!doctype html><html lang="ru"><title>TraceTeam — настройки</title><meta charset=utf-8><style>
+*{box-sizing:border-box}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,Arial;color:var(--text);background:var(--bg);--bg:#131c26;--panel:#192430;--head:#202e3c;--nav:#0e161f;--line:#314152;--edge:#42576a;--text:#eef3f8;--muted:#a9bdd1;--accent:#70dfce;--btn:#67d6c6;--ink:#082c2a;--select:#163b40;--key:#91caff;--track:#3b4e60;--violet:#c4a2ff;--green:#73d39a;--orange:#ffa062;--gray:#bdcbdb;--blue:#8ebeff}
+body.light{--bg:white;--panel:#f4f7fa;--head:#e9eff4;--nav:#193952;--line:#dce4eb;--edge:#bed0dc;--text:#19344a;--muted:#536b7d;--accent:#006f69;--btn:#076b68;--ink:white;--select:#dff4ef;--key:#17588d;--track:#d8e2eb;--violet:#622f99;--green:#146736;--orange:#a74308;--gray:#526478;--blue:#145ca7}
+header,.title,.tools,button,.search,.line,.cell,footer,.row,.tag,.meter,.person,.info,.crumb{display:flex;align-items:center}
+header{height:56px;background:var(--nav);color:white;padding:0 24px;gap:31px;border-bottom:1px solid var(--line)}strong{font-size:20px;letter-spacing:-.6px;margin-right:28px}strong:before{content:'◩';color:#6be1cf;margin-right:9px}header b{line-height:53px;border-bottom:3px solid #6be1cf}header span{color:#d8e5ee}.push{margin-left:auto}
+.title{height:68px;padding:0 24px;gap:14px}h1{font-size:25px;letter-spacing:-.5px}.title small{color:var(--muted);font-size:15px}
+button,.search{font:inherit;background:var(--panel);color:inherit;border:1px solid var(--edge);padding:0 13px;border-radius:6px;gap:8px;height:34px;font-size:13px;font-weight:500;white-space:nowrap}
+button.add{background:var(--btn);border-color:var(--btn);color:var(--ink);font-weight:600;height:36px;font-size:14px}
+svg{width:16px;height:16px;flex-shrink:0}
+.tools{height:50px;padding:0 24px 12px;gap:9px}.search{width:345px;color:var(--muted);background:var(--bg);font-weight:400}.switch{color:var(--accent);border-color:var(--accent);background:var(--select)}
+main{display:flex;border-top:1px solid var(--line);height:686px;overflow:hidden}article{flex:1;min-width:0;position:relative}
+.line{height:27px;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.cell{height:100%;padding:0 13px;gap:7px;white-space:nowrap;overflow:hidden}
+.classic .cell{border-right:1px solid var(--line)}
+.no{width:49px;justify-content:center;color:var(--muted);font-size:12px}
+.key{width:109px;color:var(--key)}
+.name{flex:1}.type{width:149px}.owner{width:147px}.state{width:144px}.est{width:95px;justify-content:flex-end}.date{width:115px}.progress{width:144px}
+.parent{background:var(--panel);font-weight:600}.parent .name{font-size:14px}
+.name{position:relative;padding-left:40px}.name svg{position:absolute;left:13px;color:var(--muted)}
+.child .name{padding-left:59px}
+.child .name:before{content:'';position:absolute;top:0;bottom:0;left:30px;border-left:1px solid var(--edge)}
+.child .name:after{content:'';position:absolute;top:50%;left:30px;width:18px;border-top:1px solid var(--edge)}
+.child.last .name:before{bottom:50%}
+.selected{background:var(--select);box-shadow:inset 3px 0 var(--accent)}
+.selected .name{font-weight:600}
+.dim{color:var(--muted);font-weight:400}
+.tag{gap:7px;font-size:13px;font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--status);display:inline-block}
+.w{--status:var(--green)}.c{--status:var(--violet)}.o{--status:var(--gray)}.p{--status:var(--orange)}.w.review{--status:var(--blue)}.w.testing{--status:#e2af26}
+.parent .w{--status:var(--accent)}
+.line.head{height:38px;background:var(--head);font-size:12px;color:var(--muted);font-weight:550}
+.head .key,.head .name{color:var(--muted)}.head .name{padding-left:16px}.head .name svg{position:static;width:14px}
+.progress{justify-content:flex-end;padding-right:24px}.actions{width:48px;color:var(--muted);justify-content:center}
+.classic .selected .owner{box-shadow:inset 0 0 0 1.5px var(--accent);justify-content:space-between}
+.modern .line:not(.head){height:54px;font-size:14px}.modern .parent .name{font-size:15px}
+.modern .tag{background:color-mix(in srgb,var(--status) 12%,transparent);padding:5px 10px;border-radius:6px;color:var(--status)}
+.modern.light .w.testing{--status:#795600}
+.modern .owner{width:170px}.modern .progress{width:163px}.modern .no{width:49px}
+.meter{height:6px;width:71px;background:var(--track);border-radius:8px;overflow:hidden}
+.meter i{height:100%;background:var(--accent)}.meter i.done{background:var(--violet)}
+.modern .progress span{width:40px;text-align:right}
+.avatar{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;font-size:11px;font-weight:600;color:var(--key);background:color-mix(in srgb,var(--key) 13%,transparent)}
+.split .line:not(.head){height:36px}
+.split .cell{padding:0 9px}.split .name{padding-left:35px}.split .child .name{padding-left:58px}.split .head .name{padding-left:14px}
+.split .no{width:39px}.split .key{width:86px}.split .owner{width:113px}.split .state{width:119px}.split .date{width:85px}.split .est{width:74px}.split .progress{width:86px}.split .actions{width:36px}
+aside{width:414px;border-left:1px solid var(--edge);background:var(--panel);padding:0 23px}
+.crumb{height:48px;gap:10px;font-size:13px;color:var(--muted)}
+aside h2{margin:1px 0 9px;letter-spacing:-.3px;font-size:22px}
+aside p{line-height:1.55;font-size:14px;color:var(--muted);margin:14px 0 16px}
+aside .row{justify-content:space-between;gap:9px}aside .info{padding:9px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:block}
+.info .row{height:30px;font-size:13px}.info .row span{color:var(--muted)}
+aside h3{margin:17px 0 9px;font-size:14px}aside .sub{justify-content:start;padding:0 9px;height:33px;font-size:13px}aside .sub .push{font-size:12px;color:var(--muted)}
+aside .selected{border-radius:4px}aside .buttons{margin-top:20px}aside button{justify-content:center;flex:1}
+footer{height:40px;border-top:1px solid var(--edge);background:var(--panel);font-size:12px;color:var(--muted);padding:0 22px;gap:20px}
+footer .push{color:var(--accent)}
+
+body{font-variant-numeric:tabular-nums}
+.flex,.tr,.load,.profile,.member,.tiny,.activity,.days,.tabs,.loadline,.topline{display:flex;align-items:center}
+.flex{gap:12px}.small{color:var(--muted);font-size:13px}.accent{color:var(--accent)}.warn{color:var(--orange)}.more{font-weight:600;letter-spacing:1px;color:var(--muted)}
+.topline{padding:0 24px;gap:12px;height:68px}.topline .total{color:var(--muted);font-size:15px}
+.profile{gap:12px}.profile b{font-size:14px;font-weight:600}.profile small{color:var(--muted);display:block;font-size:12px;margin-top:4px}
+.pic{height:34px;width:34px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--tone);background:color-mix(in srgb,var(--tone) 15%,var(--bg));font-size:12px;font-weight:600}
+.tr{height:64px;display:grid;grid-template-columns:260px 158px 108px 105px 128px 203px 203px 1fr 40px;padding:0 24px;border-bottom:1px solid var(--line)}
+.tr.headrow{height:44px;background:var(--head);border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.load{width:170px;gap:10px;font-size:13px}.load b{min-width:40px;text-align:right;font-weight:600}
+.rail{display:flex;flex:1;background:var(--track);height:6px;border-radius:6px;overflow:hidden}
+.rail i{background:var(--accent);border-radius:4px}.load.over i{background:var(--orange)}.load.over b{color:var(--orange)}
+.squares{height:686px;display:grid;grid-template-columns:repeat(5,1fr);grid-template-rows:1fr 1fr;gap:14px;padding:2px 24px 16px}
+.square{border:1px solid var(--line);border-radius:10px;padding:17px;background:var(--panel);display:flex;flex-direction:column}
+.square.sel{border-color:var(--accent)}.square .pic{width:39px;height:39px;font-size:14px}
+.square .profile{gap:10px}.square .profile b{font-size:15px}
+.square .load{width:100%;margin-top:5px}.square .load b{font-size:12px}
+.square .small{font-size:12px}.square .stat{margin-top:12px}
+.tiny{gap:8px;font-size:13px;height:24px;white-space:nowrap}.tiny i,.activity i{display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--fill)}
+.square .next{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}
+.square .active{margin:15px 0 5px;padding-top:12px;border-top:1px solid var(--line);font-weight:600;font-size:13px}
+.square .next,.square .active{display:flex;justify-content:space-between}
+.roster{width:321px;flex-shrink:0;border-right:1px solid var(--line);background:var(--panel)}
+.roster .search{width:auto;margin:15px;height:40px}
+.member{padding:0 18px;height:60px;border-bottom:1px solid var(--line)}
+.member .profile b{font-size:14px}
+.member .push{font-weight:600;font-size:13px}
+section{padding:24px 32px;width:1119px}
+section .pic{width:54px;height:54px;font-size:18px}
+section .profile b{font-size:23px;letter-spacing:-.4px}section .profile small{font-size:14px}
+.tabs{gap:28px;border-bottom:1px solid var(--line);margin:14px 0 19px;color:var(--muted);font-weight:500}
+.tabs div{padding:14px 0}.tabs div:first-child{color:var(--accent);border-bottom:2px solid var(--accent)}
+h3{font-size:16px;margin:0 0 15px}
+section .summary{display:grid;grid-template-columns:1fr 1fr;gap:34px;border-bottom:1px solid var(--line);padding-bottom:18px}
+section .loadline{justify-content:space-between;height:32px;font-size:13px}
+section .load{width:220px}
+section .loadline small{color:var(--muted);font-size:13px;margin-left:auto;margin-right:18px}
+section .days{gap:5px;align-items:end}
+section .day{flex:1;text-align:center;padding:9px 0;background:var(--head);border-radius:5px;font-size:12px;color:var(--muted)}
+section .day b{display:block;color:var(--text);font-size:14px;margin-top:7px}
+section .day:first-child b{color:var(--orange)}
+section .day:nth-child(3){box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+section .events{display:grid;grid-template-columns:1fr 1fr;gap:34px;margin-top:21px}
+section .event{padding:13px;background:var(--panel);border-radius:6px;line-height:1.55;font-size:13px}
+section .activity{display:grid;grid-template-columns:1fr 155px 200px 125px 80px;border-bottom:1px solid var(--line);height:38px;font-size:13px}
+section .activity.heading{color:var(--muted);height:30px;font-size:12px}
+section .activity i{margin-right:10px}
+section .activity div:last-child{text-align:right}
+section .activity span{color:var(--key);margin-right:14px}
+section .small{font-size:13px}
+
+main{height:844px;border:0} .menu{width:304px;background:var(--panel);border-right:1px solid var(--line);padding:10px 14px} .menu h1{margin:18px 12px 25px}
+.item{height:46px;padding:0 12px;display:flex;align-items:center;gap:14px;border-radius:6px;margin:2px 0}
+.item svg{color:var(--muted);height:18px;width:18px}.item.active{color:var(--accent);background:var(--select);font-weight:600}.item.active svg{color:var(--accent)}
+.sep{height:1px;background:var(--line);margin:14px 10px}
+.sheet{width:1000px;padding:33px 34px 0;margin:0 auto}
+h2{font-size:25px;margin:0 0 7px;letter-spacing:-.4px}
+.sheet .intro{color:var(--muted);margin:0 0 30px}
+.sheet h3{margin:24px 0 11px;font-size:16px}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:0;background:var(--panel);padding:0 20px}
+.setting{display:flex;align-items:center;justify-content:space-between;min-height:74px;border-top:1px solid var(--line);gap:10px}
+.setting:first-child{border:0}
+.setting b{font-weight:550;font-size:14px}.setting small{display:block;color:var(--muted);margin-top:5px;font-size:13px}
+.control{background:var(--bg);width:210px;justify-content:space-between}
+.previews{display:flex;gap:22px;margin:18px 0}
+.preview{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:13px}
+.mock{width:156px;height:89px;border:1px solid var(--edge);border-radius:6px;overflow:hidden;position:relative}
+.preview:first-child .mock{outline:2px solid var(--accent);outline-offset:3px}
+.mock i{position:absolute;height:7px;border-radius:2px}
+.foot{font-size:13px;margin-top:12px;color:var(--muted)}
+.segment{display:flex;gap:4px}.segment span{padding:9px 14px;background:var(--bg);border:1px solid var(--line);color:var(--muted);border-radius:5px}.segment .on{background:var(--select);color:var(--accent);border-color:var(--accent)}
+.months{display:grid;grid-template-columns:repeat(3,1fr);gap:17px;margin-top:17px}
+.mini{border-radius:7px;background:var(--panel);border:1px solid var(--line);padding:16px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px 2px;margin-top:10px}
+.cal span{height:28px;display:grid;place-items:center;font-size:13px;border-radius:3px}
+.cal .w{background:#223f60;color:#d9ecff}.cal .h{background:#793345;color:white}.light .cal .w{background:#dceafd;color:#174979}.light .cal .h{background:#ffe0e0;color:#891934}
+.cal .today{box-shadow:inset 0 0 0 2px var(--accent)}.cal .short{border-bottom:2px solid var(--orange)}
+.legend{display:flex;gap:20px;align-items:center;font-size:13px;color:var(--muted);margin-top:15px}
+.legend i{height:10px;width:10px;border-radius:2px;display:inline-block;margin-right:6px}
+.bigicon{height:46px;width:46px;background:var(--select);color:var(--accent);display:grid;place-items:center;border-radius:9px}.bigicon svg{width:26px;height:26px}
+.step{display:flex;align-items:center;gap:14px;padding:9px 0;line-height:1.55}.step span{font-weight:600;color:var(--accent);border-radius:50%;background:var(--select);height:28px;width:28px;display:grid;place-items:center}
+.sheet{display:none}.sheet.current{display:block}.item[data-view]{cursor:pointer}.item:not([data-view]){opacity:.55}header button{background:transparent;color:white;cursor:pointer} </style><body class="dark"><header><strong>TraceTeam</strong><span>Планировщик</span><span>Все задачи</span><span>Дейли</span><span>Команда</span><span>Аналитика</span><b class=push>Настройки</b><button onclick="document.body.classList.toggle('light')">Сменить тему</button></header><main><div class=menu><h1>Настройки</h1><div data-view="0" role="button" tabindex="0" class="item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6m4 0h8M3 18h10m4 0h4M9 3v6h4V3zM13 15v6h4v-6z"/></svg>Общие</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM9 4v16M15 4v16"/></svg>Планировщик</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c5 0-3-7 5-7 7 0 4-11-5-11M8 9h.1m4-2h.1m4 2h.1M7 14h.1"/></svg>Цветовая схема</div><div class=sep></div><div data-view="1" role="button" tabindex="0" class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M7 14h5m-2 3h7"/></svg>Рабочий календарь</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM8 4v16m4-11h4m-4 4h4"/></svg>Справочники</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h13v13H8zM4 16H3V3h13v1"/></svg>Шаблоны</div><div class=sep></div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14l4-4M7 12l-2 2a4 4 0 0 0 6 6l3-3m3-5 2-2a4 4 0 0 0-6-6l-3 3"/></svg>Jira</div><div data-view="2" role="button" tabindex="0" class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5m5 4a9 9 0 0 1-16 5l-2-3m0 5v-5h5"/></svg>Синхронизация</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8"/></svg>Резервное копирование</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></svg>Корзина</div><div class=sep></div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Расширения</div><div class="item "><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 .1 0M12 11v6m0-10v.5"/></svg>О приложении</div></div><div class="sheet current"><h2>Общие</h2><p class=intro>Параметры интерфейса сохраняются на этом устройстве.</p><h3>Оформление</h3><fieldset><div class=setting><div><b>Тема приложения</b><small>Системная тема меняется вместе с темой ОС.</small></div><div class=previews><div class=preview><div class=mock style="background:linear-gradient(115deg,#fff 50%,#16222f 50%)"><div style="background:#26435d;height:15px"></div><div style="height:74px;background:repeating-linear-gradient(90deg,transparent 0 17px,#8aa4bb44 17px 18px);margin-left:27px;border-left:1px solid #8aa4bb77"></div><i style="left:31px;top:23px;width:44px;background:#f59799"></i><i style="left:53px;top:39px;width:68px;background:#66c58b"></i><i style="left:91px;top:55px;width:47px;background:#edca5a"></i><i style="left:67px;top:71px;width:38px;background:#528ada"></i></div><b class=accent>✓　Системная</b></div><div class=preview><div class=mock style="background:#fafcff"><div style="background:#26435d;height:15px"></div><div style="height:74px;background:repeating-linear-gradient(90deg,transparent 0 17px,#8aa4bb44 17px 18px);margin-left:27px;border-left:1px solid #8aa4bb77"></div><i style="left:31px;top:23px;width:44px;background:#f59799"></i><i style="left:53px;top:39px;width:68px;background:#66c58b"></i><i style="left:91px;top:55px;width:47px;background:#edca5a"></i><i style="left:67px;top:71px;width:38px;background:#528ada"></i></div>Светлая</div><div class=preview><div class=mock style="background:#16222f"><div style="background:#26435d;height:15px"></div><div style="height:74px;background:repeating-linear-gradient(90deg,transparent 0 17px,#8aa4bb44 17px 18px);margin-left:27px;border-left:1px solid #8aa4bb77"></div><i style="left:31px;top:23px;width:44px;background:#f59799"></i><i style="left:53px;top:39px;width:68px;background:#66c58b"></i><i style="left:91px;top:55px;width:47px;background:#edca5a"></i><i style="left:67px;top:71px;width:38px;background:#528ada"></i></div>Тёмная</div></div></div></fieldset><h3>Язык и регион</h3><fieldset><div class=setting><div><b>Язык интерфейса</b><small>Названия разделов и команд</small></div><button class=control>Русский<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div><div class=setting><div><b>Формат дат</b><small>Пример отображения — 09.12.2026</small></div><button class=control>ДД.ММ.ГГГГ<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div><div class=setting><div><b>Начало недели</b><small>Первый день в календаре и отчётах</small></div><button class=control>Понедельник<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div></fieldset><h3>Планировщик</h3><fieldset><div class=setting><div><b>При первом запуске</b><small>Два месяца на экране, панель «Без плана» снизу</small></div><button class="">Настроить планировщик　›</button></div></fieldset></div><div class="sheet "><h2>Рабочий календарь</h2><p class=intro>Расписание команды учитывает выходные, праздники и переносы рабочих дней.</p><h3>Рабочее время</h3><fieldset><div class=setting><div><b>Рабочие дни</b><small>До применения исключений календаря</small></div><div class=segment><span class="on">Пн</span><span class="on">Вт</span><span class="on">Ср</span><span class="on">Чт</span><span class="on">Пт</span><span class="">Сб</span><span class="">Вс</span></div></div><div class=setting><div><b>Продолжительность рабочего дня</b><small>Для планирования и расчёта загрузки</small></div><button class=control>8 часов<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div></fieldset><div class=flex style="margin-top:30px"><b style="font-size:17px">Производственный календарь РФ</b><button class="push"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M7 14h5m-2 3h7"/></svg>‹　2026　›</button><button class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Загрузить календарь</button></div><div class=flex style="margin-top:18px"><b>Октябрь — декабрь</b><button class="">‹　 ›</button><span class="small push">Выберите дату, чтобы изменить тип дня</span></div><div class=months><div class=mini><b>Октябрь</b><div class=cal><span class=dim>Пн</span><span class=dim>Вт</span><span class=dim>Ср</span><span class=dim>Чт</span><span class=dim>Пт</span><span class=dim>Сб</span><span class=dim>Вс</span><span class=""></span><span class=""></span><span class=""></span><span class="">1</span><span class="">2</span><span class="w">3</span><span class="w">4</span><span class="">5</span><span class="">6</span><span class="">7</span><span class="">8</span><span class="">9</span><span class="w">10</span><span class="w">11</span><span class="">12</span><span class="">13</span><span class="">14</span><span class="">15</span><span class="">16</span><span class="w">17</span><span class="w">18</span><span class="">19</span><span class="">20</span><span class="">21</span><span class="">22</span><span class="">23</span><span class="w">24</span><span class="w">25</span><span class="">26</span><span class="">27</span><span class="">28</span><span class="">29</span><span class="">30</span><span class="w">31</span><span class=""></span></div></div><div class=mini><b>Ноябрь</b><div class=cal><span class=dim>Пн</span><span class=dim>Вт</span><span class=dim>Ср</span><span class=dim>Чт</span><span class=dim>Пт</span><span class=dim>Сб</span><span class=dim>Вс</span><span class=""></span><span class=""></span><span class=""></span><span class=""></span><span class=""></span><span class=""></span><span class="w">1</span><span class="">2</span><span class="short">3</span><span class="h">4</span><span class="">5</span><span class="">6</span><span class="w">7</span><span class="w">8</span><span class="">9</span><span class="">10</span><span class="">11</span><span class="">12</span><span class="">13</span><span class="w">14</span><span class="w">15</span><span class="">16</span><span class="">17</span><span class="">18</span><span class="">19</span><span class="">20</span><span class="w">21</span><span class="w">22</span><span class="">23</span><span class="">24</span><span class="">25</span><span class="">26</span><span class="">27</span><span class="w">28</span><span class="w">29</span><span class="">30</span><span class=""></span><span class=""></span><span class=""></span><span class=""></span><span class=""></span><span class=""></span></div></div><div class=mini><b>Декабрь</b><div class=cal><span class=dim>Пн</span><span class=dim>Вт</span><span class=dim>Ср</span><span class=dim>Чт</span><span class=dim>Пт</span><span class=dim>Сб</span><span class=dim>Вс</span><span class=""></span><span class="">1</span><span class="">2</span><span class="">3</span><span class="">4</span><span class="w">5</span><span class="w">6</span><span class="">7</span><span class="">8</span><span class="today">9</span><span class="">10</span><span class="">11</span><span class="w">12</span><span class="w">13</span><span class="">14</span><span class="">15</span><span class="">16</span><span class="">17</span><span class="">18</span><span class="w">19</span><span class="w">20</span><span class="">21</span><span class="">22</span><span class="">23</span><span class="">24</span><span class="">25</span><span class="w">26</span><span class="w">27</span><span class="">28</span><span class="">29</span><span class="">30</span><span class="w">31</span><span class=""></span><span class=""></span><span class=""></span></div></div></div><div class=legend><span><i style="background:#507ba9"></i>Выходной</span><span><i style="background:#c25e75"></i>Праздник</span><span><i style="background:var(--orange)"></i>Сокращённый день</span><span><i style="background:var(--accent)"></i>Сегодня</span></div></div><div class="sheet "><h2>Синхронизация</h2><p class=intro>Передача данных с этого компьютера на iPhone по локальной сети.</p><h3>Основной компьютер</h3><fieldset><div class=setting><div><b>Этот Mac</b><small>Источник данных для сопряжённых устройств</small></div><span class=accent>●　Доступен в локальной сети</span></div></fieldset><h3>Сопряжённые устройства</h3><fieldset><div class=setting style="height:94px"><div class=flex><div class=bigicon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 19h4"/></svg></div><div><b>iPhone</b><small>Последняя синхронизация сегодня в 09:38</small></div></div><span class=small>Только просмотр</span><button class="">Отключить</button></div></fieldset><h3>Подключение iPhone</h3><fieldset style="padding:17px 22px"><div class=step><span>1</span>Подключите iPhone и компьютер к одной локальной сети.</div><div class=step><span>2</span>Нажмите «Показать QR-код» на компьютере.</div><div class=step><span>3</span>На iPhone откройте TraceTeam → Ещё → Синхронизация и отсканируйте код.</div><div style="margin:15px 0 6px 42px"><button class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h2v3h5m-7 4h4m3 0v-1"/></svg>Показать QR-код</button></div></fieldset><div class=foot style="line-height:1.6">На iPhone сохраняется копия рабочих данных, включая личные заметки. После отключения от сети доступен просмотр последней синхронизированной версии.</div></div></main><script>
+const tabs=document.querySelectorAll('[data-view]'), panels=document.querySelectorAll('.sheet');
+tabs.forEach((tab,i)=>{tab.onclick=()=>{tabs.forEach((t,j)=>t.classList.toggle('active',i===j));panels.forEach((p,j)=>p.classList.toggle('current',i===j))};tab.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();tab.click()}}})
+</script></html>
