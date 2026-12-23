@@ -1,0 +1,177 @@
+/**
+ * T34 — the copies of the database: the rules of the screen and the screen
+ * itself.
+ */
+import { describe, expect, it } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  backupKindLabel,
+  copyDate,
+  dailyCopyName,
+  formatSize,
+  manualCopyName,
+  missedDays,
+  pendingBackup,
+  restoreWarning,
+  rotationCount,
+  rotationPlan,
+  type BackupCopy,
+} from '../../src/application/maintenance';
+import { Backup } from '../../src/features/settings/Backup';
+import { defaultPreferences } from '../../src/platform/preferences';
+import type { MaintenancePort } from '../../src/platform/maintenance';
+
+const TODAY = '2026-12-09';
+
+function copy(name: string, kind: BackupCopy['kind'] = 'daily'): BackupCopy {
+  return { name, kind, size: 1024 * 1024, path: `/копии/${name}` };
+}
+
+describe('T34 the copy that is due', () => {
+  it('T34 the copy of the day is made once a day', () => {
+    const copies = [copy(dailyCopyName(TODAY))];
+    expect(pendingBackup(copies, TODAY)).toBeNull();
+  });
+
+  it('T34 the copy of the day is due when it is missing', () => {
+    const copies = [copy(dailyCopyName('2026-12-08'))];
+    expect(pendingBackup(copies, TODAY)).toEqual({ day: TODAY, catchUp: false });
+  });
+
+  it('T34 a missed run is made up by one catch-up copy', () => {
+    // The application was not opened on the previous day.
+    const copies = [copy(dailyCopyName('2026-12-07'))];
+    expect(pendingBackup(copies, TODAY)).toEqual({ day: '2026-12-08', catchUp: true });
+  });
+
+  it('T34 the manual copies do not close the gap of the daily ones', () => {
+    const copies = [copy(manualCopyName('2026-12-09T10-00-00'), 'manual')];
+    expect(pendingBackup(copies, TODAY)).toEqual({ day: '2026-12-08', catchUp: true });
+  });
+
+  it('T34 the missed days are counted', () => {
+    const copies = [copy(dailyCopyName('2026-12-09')), copy(dailyCopyName('2026-12-08'))];
+    const missed = missedDays(copies, TODAY, 3);
+    expect(missed).toContain('2026-12-07');
+    expect(missed).not.toContain('2026-12-08');
+  });
+});
+
+describe('T34 the rotation of the daily copies', () => {
+  it('T34 only the daily copies are counted', () => {
+    const copies = [
+      copy(dailyCopyName('2026-12-01')),
+      copy(dailyCopyName('2026-12-02')),
+      copy(dailyCopyName('2026-12-03')),
+      copy(manualCopyName('2026-12-02T09-00-00'), 'manual'),
+    ];
+    expect(rotationCount(copies, 2)).toBe(1);
+    expect(rotationPlan(copies, 2).map((item) => item.name)).toEqual([
+      'traceteam-2026-12-01.db',
+    ]);
+  });
+
+  it('T34 the manual copies are never removed by the rotation', () => {
+    const copies = [
+      copy(dailyCopyName('2026-12-01')),
+      copy(dailyCopyName('2026-12-02')),
+      copy(manualCopyName('2026-12-01T09-00-00'), 'manual'),
+    ];
+    expect(rotationPlan(copies, 1).map((item) => item.kind)).toEqual(['daily']);
+  });
+});
+
+describe('T34 the texts of the screen', () => {
+  it('T34 the size and the date of a copy are readable', () => {
+    expect(formatSize(0)).toBe('0 КБ');
+    expect(formatSize(2048)).toBe('2 КБ');
+    expect(formatSize(3 * 1024 * 1024)).toBe('3.0 МБ');
+    expect(copyDate('traceteam-2026-12-09.db')).toBe('2026-12-09');
+    expect(copyDate('traceteam-manual-2026-12-09T10-30-00.db')).toBe('2026-12-09 10:30');
+    expect(backupKindLabel('manual')).toBe('Ручная');
+  });
+
+  it('T34 the warning names the copy and the loss of the changes', () => {
+    const warning = restoreWarning(copy(dailyCopyName('2026-12-09')));
+    expect(warning).toContain('2026-12-09');
+    expect(warning).toContain('страховочной копией');
+    expect(warning).toContain('синхронизация');
+  });
+});
+
+describe('T34 the screen of the copies', () => {
+  function portWith(copies: BackupCopy[]): MaintenancePort {
+    return {
+      real: false,
+      async status() {
+        return { ok: true, value: { folder: '/копии', keep: 30, copies, missed: false, encrypted: false } };
+      },
+      async run(_folder, _keep, day, manual, stamp) {
+        const name = manual ? manualCopyName(stamp) : dailyCopyName(day);
+        const next = [copy(name, manual ? 'manual' : 'daily'), ...copies];
+        return { ok: true, value: { ok: true, message: `Копия создана: ${name}`, copies: next, generationId: 'g' } };
+      },
+      async verify(_source) {
+        return { ok: true, value: { ok: true, message: 'Копия проверена: целостность и версия схемы в порядке' } };
+      },
+      async restore(_folder, _source) {
+        return { ok: true, value: { ok: true, message: 'База восстановлена', copies, generationId: 'g' } };
+      },
+      async chooseFolder() {
+        return { ok: true, value: null };
+      },
+    };
+  }
+
+  it('T34 the copies are shown and the restore needs a confirmation', async () => {
+    const copies = [copy(dailyCopyName('2026-12-09'))];
+    render(
+      <Backup
+        prefs={defaultPreferences()}
+        onChanged={() => {}}
+        today={TODAY}
+        port={portWith(copies)}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    expect(screen.getByTestId('backup-copy-traceteam-2026-12-09.db')).toBeInTheDocument();
+
+    // The restore asks for the confirmation of the source.
+    fireEvent.click(screen.getByTestId('backup-restore-traceteam-2026-12-09.db'));
+    expect(screen.getByTestId('backup-confirm')).toBeInTheDocument();
+    expect(screen.getByTestId('backup-confirm-text').textContent).toContain('2026-12-09');
+    expect(screen.getByTestId('backup-restore-confirm')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    expect(screen.getByTestId('backup-restore-confirm')).not.toBeDisabled();
+  });
+
+  it('T34 the cancellation of the restore changes nothing', async () => {
+    const copies = [copy(dailyCopyName('2026-12-09'))];
+    render(
+      <Backup
+        prefs={defaultPreferences()}
+        onChanged={() => {}}
+        today={TODAY}
+        port={portWith(copies)}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('backup-restore-traceteam-2026-12-09.db'));
+    fireEvent.click(screen.getByTestId('backup-restore-cancel'));
+    expect(screen.queryByTestId('backup-confirm')).not.toBeInTheDocument();
+  });
+
+  it('T34 the copies of the application are not encrypted', async () => {
+    render(
+      <Backup
+        prefs={defaultPreferences()}
+        onChanged={() => {}}
+        today={TODAY}
+        port={portWith([])}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-encryption')).toBeInTheDocument());
+    expect(screen.getByTestId('backup-encryption').textContent).toContain('не зашифрованы');
+  });
+});

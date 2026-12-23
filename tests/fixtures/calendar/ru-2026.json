@@ -1,0 +1,3395 @@
+{
+ "year": 2026,
+ "lang": "ru",
+ "country": "ru",
+ "version": "1.1",
+ "months": [
+  {
+   "month": 1,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "четверг",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "пятница",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "понедельник",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "вторник",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "среда",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Рождество Христово",
+      "description": "Рождество Христово"
+     },
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "четверг",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Новогодние каникулы",
+      "description": "Новогодние каникулы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 2,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": {
+      "name": "Перенос выходного дня",
+      "description": "Перенос выходного дня"
+     }
+    },
+    {
+     "day": 21,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "понедельник",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "День защитника Отечества",
+      "description": "День защитника Отечества"
+     },
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 3,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "Международный женский день",
+      "description": "Международный женский день"
+     },
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 4,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 5,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "День Победы",
+      "description": "День Победы"
+     },
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 6,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "пятница",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "День России",
+      "description": "День России"
+     },
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "суббота",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 7,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 8,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 9,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 10,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 11,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": true,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "среда",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": {
+      "name": "День народного единства",
+      "description": "День народного единства"
+     },
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "суббота",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  },
+  {
+   "month": 12,
+   "days": [
+    {
+     "day": 1,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 2,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 3,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 4,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 5,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 6,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 7,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 8,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 9,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 10,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 11,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 12,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 13,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 14,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 15,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 16,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 17,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 18,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 19,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 20,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 21,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 22,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 23,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 24,
+     "weekday": "четверг",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 25,
+     "weekday": "пятница",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 26,
+     "weekday": "суббота",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 27,
+     "weekday": "воскресенье",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 28,
+     "weekday": "понедельник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 29,
+     "weekday": "вторник",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 30,
+     "weekday": "среда",
+     "isWorking": true,
+     "isDayOff": false,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    },
+    {
+     "day": 31,
+     "weekday": "четверг",
+     "isWorking": false,
+     "isDayOff": true,
+     "isShortened": false,
+     "holiday": null,
+     "transfer": null
+    }
+   ]
+  }
+ ]
+}

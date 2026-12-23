@@ -1,0 +1,97 @@
+import { test, expect, type Page } from '@playwright/test';
+
+test.use({ locale: 'ru-RU' });
+
+async function openRegister(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.getByTestId('nav-register').click();
+  await expect(page.getByTestId('register-screen')).toBeVisible();
+}
+
+test('T22 registry shows the tree, selects rows and opens the task card', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRegister(page);
+
+  await expect(page.getByTestId('register-row-TT-125')).toBeVisible();
+  await expect(page.getByTestId('register-row-TT-127')).toBeVisible();
+
+  // One click selects the row and refreshes the details panel.
+  await page.getByTestId('register-row-TT-127').click();
+  await expect(page.getByTestId('register-details-title')).toContainText('Реализация SMTP-коннектора');
+  await expect(page.getByTestId('register-details-key')).toContainText('TT-127');
+  await expect(page.getByTestId('register-details-owner')).toContainText('Сидоров');
+
+  // Double click opens the modal card of the work.
+  await page.getByTestId('register-row-TT-127').dblclick();
+  await expect(page.getByTestId('task-modal')).toBeVisible();
+});
+
+test('T22 keeps 27 px rows and restores panel, filters and sorting after a restart', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRegister(page);
+
+  const row = page.getByTestId('register-row-TT-130');
+  const box = await row.boundingBox();
+  expect(box?.height).toBe(27);
+
+  await page.getByTestId('register-filters').click();
+  await page.getByTestId('register-filter-status').selectOption('active');
+  await page.getByTestId('register-sort').selectOption('end');
+  await page.getByTestId('register-panel-toggle').click();
+  await expect(page.getByTestId('register-details')).toHaveCount(0);
+
+  await page.reload();
+  await page.getByTestId('nav-register').click();
+  await expect(page.getByTestId('register-screen')).toBeVisible();
+  await expect(page.getByTestId('register-details')).toHaveCount(0);
+  await page.getByTestId('register-filters').click();
+  await expect(page.getByTestId('register-filter-status')).toHaveValue('active');
+  await expect(page.getByTestId('register-sort')).toHaveValue('end');
+});
+
+test('T22 edits a title with the keyboard and copies the key', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRegister(page);
+
+  await page.getByTestId('register-row-TT-130').click();
+  await page.getByTestId('register-grid').focus();
+  await page.keyboard.press('F2');
+  const input = page.getByTestId('register-title-input');
+  await expect(input).toBeVisible();
+  await input.fill('Работа из реестра');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('register-title-TT-130')).toContainText('Работа из реестра');
+
+  await page.getByTestId('register-grid').focus();
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect(page.getByTestId('register-copied')).toContainText('TT-130');
+});
+
+test('T22 resizes a column and jumps to the planner with the selected work', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRegister(page);
+
+  // Column width is dragged by the header handle and survives a restart.
+  const handle = page.getByTestId('register-resize-title');
+  const before = await page.getByTestId('register-head-title').boundingBox();
+  const box = await handle.boundingBox();
+  if (!before || !box) throw new Error('no resize handle');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const after = await page.getByTestId('register-head-title').boundingBox();
+  expect(after?.width ?? 0).toBeGreaterThan((before?.width ?? 0) + 40);
+
+  await page.reload();
+  await page.getByTestId('nav-register').click();
+  const restored = await page.getByTestId('register-head-title').boundingBox();
+  expect(restored?.width ?? 0).toBeCloseTo(after?.width ?? 0, 0);
+
+  // The selected work is opened in the planner and highlighted.
+  await page.getByTestId('register-row-TT-127').click();
+  await page.getByTestId('register-go-planner').click();
+  await expect(page.getByTestId('grid-scroll')).toBeVisible();
+  const bar = page.locator('.task-bar[data-task-key="TT-127"]').first();
+  await expect(bar).toHaveClass(/selected/);
+});
