@@ -325,8 +325,9 @@ fn t34_a_copy_is_made_into_a_chosen_folder_whatever_its_kind() {
     let db_path = dir.join("traceteam.db");
     let conn = make_database(&db_path);
     // A folder with the name of a shared disk: the code of the copy does not
-    // depend on the kind of the path.
-    let shared = dir.join("Общая папка (S:)");
+    // depend on the kind of the path. The colon of the Windows name is left
+    // out: it is not allowed in a name of a folder on Windows.
+    let shared = dir.join("Общая папка (S)");
     std::fs::create_dir_all(&shared).unwrap();
 
     let entry = run_daily_backup(&conn, &shared, 30, "2026-12-07").unwrap();

@@ -202,14 +202,28 @@ pub fn restore_backup(
     })
 }
 
-/// Chooses the folder of the copies with the native dialog.
-#[tauri::command]
-pub fn choose_backup_folder(app: tauri::AppHandle) -> Option<String> {
+/// Chooses the folder of the copies with the native dialog. On a phone there
+/// is no folder dialog, so the documents of the application are used.
+#[cfg(desktop)]
+fn chosen_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
     use tauri_plugin_dialog::DialogExt;
     app.dialog()
         .file()
-        .set_title("Папка резервных копий")
+        .set_title(title)
         .blocking_pick_folder()
         .and_then(|path| path.into_path().ok())
+}
+
+/// The folder of the copies on a phone: the documents of the application.
+#[cfg(not(desktop))]
+fn chosen_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path().document_dir().ok()
+}
+
+/// Chooses the folder of the copies with the native dialog.
+#[tauri::command]
+pub fn choose_backup_folder(app: tauri::AppHandle) -> Option<String> {
+    chosen_folder(&app, "Папка резервных копий")
         .map(|path| path.to_string_lossy().to_string())
 }

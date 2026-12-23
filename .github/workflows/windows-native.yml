@@ -85,7 +85,9 @@ jobs:
       - name: Установка браузеров Playwright
         run: npx playwright install chromium webkit
       - name: playwright test
-        run: npx playwright test
+        # WebKit on Windows is slower than on macOS: the same checks need more
+        # time for the animations to settle.
+        run: npx playwright test --timeout=90000
 
   bundle:
     name: Нативная сборка (tauri build)

@@ -184,6 +184,26 @@ pub fn resolve_folder(folder: Option<String>, picked: Option<PathBuf>) -> Result
     }
 }
 
+/// The folder of the export: the one given by the user or the one chosen in
+/// the native dialog. On a phone there is no folder dialog, so the folder of
+/// the documents of the application is used.
+#[cfg(desktop)]
+fn picked_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .set_title(title)
+        .blocking_pick_folder()
+        .and_then(|path| path.into_path().ok())
+}
+
+/// The folder of the export on a phone: the documents of the application.
+#[cfg(not(desktop))]
+fn picked_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path().document_dir().ok()
+}
+
 /// The files of the export with their paths. The folder is chosen by the user
 /// when it is not given; the cancellation leaves the state unchanged.
 #[tauri::command]
@@ -192,15 +212,10 @@ pub fn export_files(
     folder: Option<String>,
     files: Vec<ExportFileDto>,
 ) -> Result<Vec<String>, AppErrorDto> {
-    use tauri_plugin_dialog::DialogExt;
     let picked = if folder.is_some() {
         None
     } else {
-        app.dialog()
-            .file()
-            .set_title("Папка для файлов экспорта")
-            .blocking_pick_folder()
-            .and_then(|path| path.into_path().ok())
+        picked_folder(&app, "Папка для файлов экспорта")
     };
     let dir = resolve_folder(folder, picked)?;
     write_export(&dir, &files)
