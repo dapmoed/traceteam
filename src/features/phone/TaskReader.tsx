@@ -1,6 +1,6 @@
 /** The card of a task on the phone: reading only (T37). */
 import type { Workspace } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 
 export interface PhoneTaskReaderProps {
   ws: Workspace;

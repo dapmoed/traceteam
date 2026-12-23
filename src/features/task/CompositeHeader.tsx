@@ -1,7 +1,8 @@
 /** Header block of a composite task card (T21): description, lead, deadlines and plan/actual dates. */
 import { useState } from 'react';
 import type { Composite, DateOnly, Task, Workspace } from '../../domain/model';
-import { formatRu, isDateOnly } from '../../domain/model';
+import { isDateOnly } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Autosave } from '../../application/autosave';
 import { effectiveClose } from '../../domain/deadlines';
 import { JiraKeyInput, type RunAction } from './AtomicFields';

@@ -1,5 +1,6 @@
 /** Production calendar settings: import of the Russian calendar and manual corrections (T24). */
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { formatDisplayDate } from '../../platform/displayDate';
 import type { Workspace } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
 import {
@@ -105,7 +106,7 @@ export function Calendar({ ws, dispatch }: CalendarProps) {
         явной команде, приоритет имеют ручные поправки.
       </p>
 
-      <div className="calendar-toolbar">
+      <div className="settings-card calendar-import"><h3>Загрузка календаря</h3><div className="calendar-toolbar">
         <label className="calendar-field">
           Год
           <input
@@ -118,11 +119,14 @@ export function Calendar({ ws, dispatch }: CalendarProps) {
             onChange={(e) => setYear(e.target.value)}
           />
         </label>
-        <label className="calendar-field">
-          Файл календаря
+        <div className="calendar-field">
+          <span>Файл календаря</span>
+          <label className="settings-file-picker">
+          <span className="settings-file-name">{fileName || 'Файл не выбран'}</span><span className="settings-file-action">Выбрать файл</span>
           <input
             ref={fileRef}
             type="file"
+            aria-label="Выбрать файл календаря"
             accept="application/json,.json"
             data-testid="calendar-file"
             onChange={(e) => {
@@ -130,8 +134,9 @@ export function Calendar({ ws, dispatch }: CalendarProps) {
               if (file) void handleFile(file);
             }}
           />
-        </label>
-      </div>
+          </label>
+        </div>
+      </div></div>
 
       {fileName ? <p className="muted" data-testid="calendar-file-name">Файл: {fileName}</p> : null}
       {notice ? (
@@ -187,7 +192,7 @@ export function Calendar({ ws, dispatch }: CalendarProps) {
             <tbody>
               {preview.changes.map((change) => (
                 <tr key={change.day} data-testid={`calendar-change-${change.day}`}>
-                  <td>{change.day}</td>
+                  <td>{formatDisplayDate(change.day)}</td>
                   <td>
                     {DAY_MARKERS[change.kind]}
                     {change.marker === '+' ? ' +' : ''}
@@ -277,7 +282,7 @@ export function Calendar({ ws, dispatch }: CalendarProps) {
           <ul className="calendar-overrides" data-testid="calendar-overrides">
             {overrides.map((day) => (
               <li key={day.day}>
-                {day.day} — {DAY_MARKERS[day.kind]} {day.minutes} мин {day.label ?? ''}
+                {formatDisplayDate(day.day)} — {DAY_MARKERS[day.kind]} {day.minutes} мин {day.label ?? ''}
               </li>
             ))}
           </ul>

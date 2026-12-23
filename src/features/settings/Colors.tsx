@@ -36,6 +36,7 @@ export function Colors({ ws, prefs, onChanged }: ColorsProps) {
   return (
     <section className="settings-panel" data-testid="settings-colors">
       <h3>Цветовая схема</h3>
+      <div className="settings-card"><h4>Статусы</h4>
       <div className="settings-colors">
         {Object.entries(STATUS_LABELS).map(([id, label]) => (
           <label key={id} className="settings-color">
@@ -48,6 +49,8 @@ export function Colors({ ws, prefs, onChanged }: ColorsProps) {
             />
           </label>
         ))}
+      </div></div>
+      <div className="settings-card"><h4>Типы работ</h4><div className="settings-colors">
         {ws.workTypes.map((workType) => (
           <label key={workType.id} className="settings-color">
             <span>{workType.name}</span>
@@ -61,6 +64,8 @@ export function Colors({ ws, prefs, onChanged }: ColorsProps) {
             />
           </label>
         ))}
+      </div></div>
+      <div className="settings-card"><h4>Календарь</h4><div className="settings-colors">
         <label className="settings-color">
           <span>Выходные</span>
           <input
@@ -79,6 +84,7 @@ export function Colors({ ws, prefs, onChanged }: ColorsProps) {
             onChange={(e) => void save({ holiday: e.target.value })}
           />
         </label>
+      </div>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
     </section>

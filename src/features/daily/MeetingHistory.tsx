@@ -1,7 +1,7 @@
 /** History of the finished daily meetings (T28). */
 import { useMemo, useState } from 'react';
 import type { Workspace } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { MeetingSnapshot } from '../../application/meetingSnapshot';
 import { MeetingNotes } from './MeetingNotes';
 

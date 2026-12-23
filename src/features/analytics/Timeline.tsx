@@ -1,5 +1,5 @@
 /** Graph of the transitions of the period with its numbers (T31). */
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { AnalyticsView } from '../../application/analytics';
 import type { ReportTimelinePoint } from '../../domain/statistics';
 
@@ -54,7 +54,7 @@ export function Timeline({ view }: TimelineProps) {
               <circle cx={x(index)} cy={created[index]} r="3" className="an-dot-created" />
               <circle cx={x(index)} cy={closed[index]} r="3" className="an-dot-closed" />
               <text x={x(index)} y={HEIGHT - 10} className="an-axis-label" textAnchor="middle">
-                {formatRu(point.day).slice(0, 5)}
+                {formatRu(point.day, true)}
               </text>
             </g>
           ))}

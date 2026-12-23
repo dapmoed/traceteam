@@ -1,7 +1,8 @@
 /** Team screen: employee list on the left, profile on the right (T26, variant 3). */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DateOnly, Range, Workspace } from '../../domain/model';
-import { addDays, formatRu } from '../../domain/model';
+import { addDays } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Command, Result } from '../../application/contracts';
 import { teamRoster } from '../../application/personView';
 import { AbsenceImport } from './AbsenceImport';
@@ -12,6 +13,32 @@ export interface TeamProps {
   ws: Workspace;
   dispatch?: (command: Command) => Promise<Result<{ rev: number }>>;
   onGoToPlanner?: (employeeId: string) => void;
+}
+
+function AddEmployeeDialog({ ws, dispatch, onClose }: { ws: Workspace; dispatch: NonNullable<TeamProps['dispatch']>; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  const close = () => {
+    dialogRef.current?.close();
+    onClose();
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="team-employee-dialog"
+      aria-label="Новый сотрудник"
+      onCancel={(event) => { event.preventDefault(); close(); }}
+    >
+      <EmployeeForm ws={ws} dispatch={dispatch} onDone={close} onCancel={close} />
+    </dialog>
+  );
 }
 
 function startOfWeek(day: DateOnly): DateOnly {
@@ -27,6 +54,7 @@ export function Team({ ws, dispatch, onGoToPlanner }: TeamProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const range: Range = useMemo(() => ({ start: anchor, end: addDays(anchor, 6) }), [anchor]);
   const roster = useMemo(
@@ -78,6 +106,7 @@ export function Team({ ws, dispatch, onGoToPlanner }: TeamProps) {
             type="button"
             className="btn"
             data-testid="team-add"
+            ref={addButtonRef}
             onClick={() => setAddOpen((v) => !v)}
           >
             Добавить сотрудника
@@ -157,14 +186,7 @@ export function Team({ ws, dispatch, onGoToPlanner }: TeamProps) {
       </div>
 
       {addOpen && dispatch ? (
-        <div className="team-import-panel" data-testid="team-add-panel">
-          <EmployeeForm
-            ws={ws}
-            dispatch={dispatch}
-            onDone={() => setAddOpen(false)}
-            onCancel={() => setAddOpen(false)}
-          />
-        </div>
+        <AddEmployeeDialog ws={ws} dispatch={dispatch} onClose={() => { setAddOpen(false); addButtonRef.current?.focus(); }} />
       ) : null}
 
       {importOpen ? (

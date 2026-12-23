@@ -24,6 +24,8 @@ export function PlannerSettings({ prefs, onChanged }: PlannerSettingsProps) {
   return (
     <section className="settings-panel" data-testid="settings-planner">
       <h3>Планировщик</h3>
+      <div className="settings-card settings-single-column">
+      <h4>Отображение</h4>
       <label className="settings-field">
         Масштаб
         <select
@@ -49,10 +51,11 @@ export function PlannerSettings({ prefs, onChanged }: PlannerSettingsProps) {
         </select>
       </label>
       <label className="settings-field">
-        Высота строк
+        <span>Высота строк: <output>{prefs.planner.rowHeight}</output> пкс</span>
         <input
-          type="number"
-          className="settings-number"
+          type="range"
+          className="settings-range"
+          aria-label="Высота строк"
           data-testid="settings-planner-row-height"
           min={36}
           max={120}
@@ -60,8 +63,10 @@ export function PlannerSettings({ prefs, onChanged }: PlannerSettingsProps) {
           value={prefs.planner.rowHeight}
           onChange={(e) => void save({ rowHeight: Number(e.target.value) })}
         />
+        <small>От 36 до 120 пкс</small>
       </label>
       {error ? <p className="form-error">{error}</p> : null}
+      </div>
     </section>
   );
 }

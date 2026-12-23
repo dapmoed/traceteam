@@ -1,7 +1,7 @@
 /** Individual calendar of an employee: planned work by day for the selected period (T26). */
 import type { DateOnly, Workspace } from '../../domain/model';
 import { eachDay } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { capacity } from '../../domain/calendar';
 import { effectiveCalendar } from '../../domain/calendar';
 

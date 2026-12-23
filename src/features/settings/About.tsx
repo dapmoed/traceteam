@@ -9,9 +9,12 @@ export function About({ version = APP_VERSION }: AboutProps) {
   return (
     <section className="settings-panel" data-testid="settings-about">
       <h3>О приложении</h3>
+      <div className="settings-card"><h4>TraceTeam</h4>
       <p>
         TraceTeam <span data-testid="settings-version">{version}</span> — персональный планировщик тимлида.
       </p>
+      </div>
+      <div className="settings-card">
       <h4>Порядок обновления</h4>
       <ol className="settings-update-order" data-testid="settings-update-order">
         <li>Резервная копия базы данных перед изменением схемы.</li>
@@ -21,6 +24,7 @@ export function About({ version = APP_VERSION }: AboutProps) {
       <p className="muted">
         Обновление не запускается без успешной резервной копии. Незавершённая миграция оставляет прежнюю базу.
       </p>
+      </div>
     </section>
   );
 }

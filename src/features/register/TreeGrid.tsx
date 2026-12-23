@@ -1,6 +1,6 @@
 /** Registry table: compact 27 px rows, sortable and resizable columns, inline title/key editing (T22). */
 import { useCallback, useRef, useState } from 'react';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { TreeRow } from '../../domain/taskQuery';
 import type { RegisterColumnDef, RegisterColumnId } from './prefs';
 import { effectiveColumnWidth } from './prefs';
@@ -33,7 +33,7 @@ export interface TreeGridProps {
 /** Date column format depends on the panel state: short inside the panel, full when it is closed. */
 export function registerDate(day: string | null, panelOpen: boolean): string {
   if (!day) return '';
-  return panelOpen ? formatRu(day).replace(/\s*\d{4}$/, '') : formatRu(day);
+  return formatRu(day, panelOpen);
 }
 
 function hours(minutes: number | null): string {

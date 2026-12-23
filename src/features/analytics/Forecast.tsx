@@ -1,6 +1,6 @@
 /** Nearest free windows and the comparison of the periods (T31). */
 import type { Workspace } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { hours } from '../../application/analytics';
 import type { AnalyticsView } from '../../application/analytics';
 

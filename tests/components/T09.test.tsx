@@ -88,7 +88,7 @@ describe('T09 employee form', () => {
       const updated = store.getWorkspace().employees.find((e) => e.id === emp.id)!;
       expect(updated.fullName).toBe(`${emp.fullName} мл.`);
       expect(updated.roleId).toBe(otherRole.id);
-      expect(updated.color).toBe('#F59799');
+      expect(updated.color.toLowerCase()).toBe('#f59799');
     });
     expect(store.getWorkspace().employees.find((e) => e.id === emp.id)?.id).toBe(emp.id);
   });
@@ -104,6 +104,10 @@ describe('T09 directories screen', () => {
     fireEvent.blur(roleInput, { target: { value: 'Старший аналитик' } });
     await waitFor(() => expect(store.getWorkspace().roles.find((r) => r.id === role.id)?.name).toBe('Старший аналитик'));
     expect(store.getWorkspace().roles.find((r) => r.id === role.id)?.id).toBe(role.id);
+    fireEvent.change(screen.getByTestId(`role-color-${role.id}`), { target: { value: '#123456' } });
+    await waitFor(() => expect(store.getWorkspace().roles.find((r) => r.id === role.id)?.color).toBe('#123456'));
+    fireEvent.click(screen.getByRole('button', { name: /Сбросить цвет роли Старший аналитик/ }));
+    await waitFor(() => expect(store.getWorkspace().roles.find((r) => r.id === role.id)?.color).toBeNull());
 
     // add a role
     fireEvent.change(screen.getByTestId('new-role-name'), { target: { value: 'Инженер' } });
@@ -122,11 +126,12 @@ describe('T09 directories screen', () => {
     const wt = ws.workTypes[0];
     fireEvent.blur(screen.getByTestId(`work-type-name-${wt.id}`), { target: { value: 'Аналитика (обновлено)' } });
     await waitFor(() => expect(store.getWorkspace().workTypes.find((w) => w.id === wt.id)?.name).toBe('Аналитика (обновлено)'));
-    fireEvent.blur(screen.getByTestId(`work-type-color-${wt.id}`), { target: { value: '#F59799' } });
-    await waitFor(() => expect(store.getWorkspace().workTypes.find((w) => w.id === wt.id)?.color).toBe('#F59799'));
+    fireEvent.change(screen.getByTestId(`work-type-color-${wt.id}`), { target: { value: '#f59799' } });
+    await waitFor(() => expect(store.getWorkspace().workTypes.find((w) => w.id === wt.id)?.color).toBe('#f59799'));
     fireEvent.change(screen.getByTestId('new-work-type-name'), { target: { value: 'Документация' } });
+    fireEvent.change(screen.getByTestId('new-work-type-color'), { target: { value: '#123456' } });
     fireEvent.click(screen.getByTestId('add-work-type'));
-    await waitFor(() => expect(store.getWorkspace().workTypes.some((w) => w.name === 'Документация')).toBe(true));
+    await waitFor(() => expect(store.getWorkspace().workTypes.some((w) => w.name === 'Документация' && w.color === '#123456')).toBe(true));
 
     // absence types: availability toggle and add with duplicate code validation
     fireEvent.click(screen.getByTestId('dir-tab-absenceTypes'));

@@ -1,6 +1,6 @@
 /** General settings: language, theme, date format and the first day of the week (T33). */
 import { useState } from 'react';
-import type { Preferences, ThemeChoice } from '../../platform/preferences';
+import type { DateFormat, Preferences, ThemeChoice } from '../../platform/preferences';
 import { savePreferences } from '../../platform/preferences';
 
 export interface GeneralProps {
@@ -27,9 +27,18 @@ export function General({ prefs, onChanged }: GeneralProps) {
     onChanged(result.value);
   };
 
+  const changeDateFormat = async (dateFormat: DateFormat) => {
+    const result = await savePreferences({ general: { dateFormat } });
+    if (!result.ok) { setError(result.error.message); return; }
+    setError(null);
+    onChanged(result.value);
+  };
+
   return (
     <section className="settings-panel" data-testid="settings-general">
       <h3>Общие</h3>
+      <div className="settings-card settings-single-column">
+      <h4>Основные настройки</h4>
       <label className="settings-field">
         Язык
         <select className="select" data-testid="settings-language" value="ru" disabled>
@@ -56,17 +65,15 @@ export function General({ prefs, onChanged }: GeneralProps) {
       </label>
       <label className="settings-field">
         Формат даты
-        <select className="select" data-testid="settings-date-format" value="dd.MM.yyyy" disabled>
+        <select className="select" data-testid="settings-date-format" value={prefs.general.dateFormat}
+          onChange={(e) => void changeDateFormat(e.target.value as DateFormat)}>
           <option value="dd.MM.yyyy">ДД.ММ.ГГГГ</option>
-        </select>
-      </label>
-      <label className="settings-field">
-        Первый день недели
-        <select className="select" data-testid="settings-first-day" value="1" disabled>
-          <option value="1">Понедельник</option>
+          <option value="dd/MM/yyyy">ДД/ММ/ГГГГ</option>
+          <option value="yyyy-MM-dd">ГГГГ-ММ-ДД</option>
         </select>
       </label>
       {error ? <p className="form-error">{error}</p> : null}
+      </div>
     </section>
   );
 }

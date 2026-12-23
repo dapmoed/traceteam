@@ -1,5 +1,5 @@
 /** Second stage of the daily: the work of every other employee (T27). */
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { EmployeeGroup, Meeting } from '../../application/meeting';
 
 export interface EmployeeStageProps {

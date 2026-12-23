@@ -1,7 +1,8 @@
 /** Agreed deadline renegotiation dialog (T21, design/task-card.md, T14). */
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DateOnly } from '../../domain/model';
-import { formatRu, isDateOnly } from '../../domain/model';
+import { isDateOnly } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Result } from '../../application/contracts';
 
 export interface DeadlineDialogProps {

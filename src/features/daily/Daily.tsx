@@ -1,7 +1,7 @@
 /** Daily screen: two stages of one meeting, common notes and the second-stage filter (T27). */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Workspace } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Command, Result } from '../../application/contracts';
 import { makeContext } from '../../application/store';
 import {
@@ -14,7 +14,7 @@ import {
   type Meeting,
 } from '../../application/meeting';
 import { TaskModal } from '../task/TaskModal';
-import { QuickCreate } from '../task/QuickCreate';
+import { QuickCreateDialog } from '../task/QuickCreateDialog';
 import { AnalystStage } from './AnalystStage';
 import { EmployeeStage } from './EmployeeStage';
 import { MeetingHistory } from './MeetingHistory';
@@ -34,6 +34,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const [hideDiscussed, setHideDiscussed] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
   const [notes, setNotes] = useState('');
   const [snapshot, setSnapshot] = useState<MeetingSnapshot | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -110,7 +111,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
             Скрыть подзадачи обсуждённых задач
           </label>
         ) : null}
-        <button type="button" className="btn" data-testid="daily-create" onClick={() => setCreateOpen(true)}>
+        <button type="button" className="btn" data-testid="daily-create" ref={createButtonRef} onClick={() => setCreateOpen(true)}>
           Создать задачу
         </button>
         <button
@@ -191,22 +192,8 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
         />
       ) : null}
       {createOpen ? (
-        <div className="create-overlay" data-testid="daily-create-dialog">
-          <div className="create-panel">
-            <QuickCreate
-              ws={ws}
-              dispatch={
-                dispatch ??
-                (async () => ({
-                  ok: false as const,
-                  error: { code: 'NO_DISPATCH', message: 'Сохранение недоступно', retryable: false },
-                }))
-              }
-              onCreated={() => setCreateOpen(false)}
-              onCancel={() => setCreateOpen(false)}
-            />
-          </div>
-        </div>
+        <QuickCreateDialog ws={ws} dispatch={dispatch} testId="daily-create-dialog"
+          onClose={() => { setCreateOpen(false); createButtonRef.current?.focus(); }} />
       ) : null}
     </div>
   );

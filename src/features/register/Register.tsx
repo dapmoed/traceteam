@@ -1,5 +1,5 @@
 /** Registry screen «Все задачи» (T22): filters, search, sorting, column widths, details panel and export. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Workspace } from '../../domain/model';
 import type { Command } from '../../application/contracts';
 import type { Result } from '../../application/contracts';
@@ -12,7 +12,7 @@ import {
   type RegisterSortKey,
 } from '../../domain/taskQuery';
 import { TaskModal } from '../task/TaskModal';
-import { QuickCreate } from '../task/QuickCreate';
+import { QuickCreateDialog } from '../task/QuickCreateDialog';
 import './register.css';
 import { Details } from './Details';
 import { TreeGrid } from './TreeGrid';
@@ -61,6 +61,7 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -211,6 +212,7 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
             type="button"
             className="btn btn-primary"
             data-testid="register-create"
+            ref={createButtonRef}
             onClick={() => setCreateOpen(true)}
           >
             Создать задачу
@@ -450,16 +452,8 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
       </div>
 
       {createOpen ? (
-        <div className="create-overlay" data-testid="register-create-dialog">
-          <div className="create-panel">
-            <QuickCreate
-              ws={ws}
-              dispatch={dispatch ?? (async () => ({ ok: false as const, error: { code: 'NO_DISPATCH', message: 'Сохранение недоступно', retryable: false } }))}
-              onCreated={() => setCreateOpen(false)}
-              onCancel={() => setCreateOpen(false)}
-            />
-          </div>
-        </div>
+        <QuickCreateDialog ws={ws} dispatch={dispatch} testId="register-create-dialog"
+          onClose={() => { setCreateOpen(false); createButtonRef.current?.focus(); }} />
       ) : null}
 
       {openTaskId ? (

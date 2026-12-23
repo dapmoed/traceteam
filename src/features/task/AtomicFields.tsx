@@ -1,7 +1,8 @@
 /** Atomic work fields of the task card: autosave T08, periods T15, status T13, Jira T12 (T21). */
 import { useMemo, useState } from 'react';
 import type { Atomic, AtomicStatus, Cycle, Employee, Period, Task, Workspace } from '../../domain/model';
-import { formatRu, isDateOnly, sortPeriods } from '../../domain/model';
+import { isDateOnly, sortPeriods } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Command, Result } from '../../application/contracts';
 import type { Autosave } from '../../application/autosave';
 import { effectiveCalendar, shiftWorkday } from '../../domain/calendar';

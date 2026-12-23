@@ -1,5 +1,5 @@
 /** Details panel of the registry: facts of the selected work and its sibling subtasks (T22). */
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Workspace } from '../../domain/model';
 import { subtasksForDetails, type TaskFacts } from '../../domain/taskQuery';
 import { STATUS_LABEL } from './TreeGrid';

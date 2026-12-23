@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import type { AbsenceType, Role, WorkType, Workspace } from '../../domain/model';
 import type { DispatchCommand } from '../team/EmployeeForm';
+import { pickerColor } from '../team/EmployeeForm';
 
 type Tab = 'roles' | 'workTypes' | 'absenceTypes';
 
@@ -81,6 +82,7 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
   return (
     <section className="panel directories" data-testid="directories">
       <h2>Справочники</h2>
+      <div className="settings-card directories-card">
       <div className="tab-row" role="tablist" aria-label="Справочники">
         <button type="button" role="tab" aria-selected={tab === 'roles'} data-testid="dir-tab-roles" onClick={() => setTab('roles')}>
           Роли
@@ -117,16 +119,13 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
                     if (v && v !== r.name) void setField('role', r.id, 'name', v);
                   }}
                 />
-                <input
-                  aria-label={`Цвет роли ${r.name}`}
-                  data-testid={`role-color-${r.id}`}
-                  defaultValue={r.color ?? ''}
-                  key={`${r.id}-${r.name}-color`}
-                  onBlur={(e) => {
-                    const v = e.target.value.trim();
-                    if (v !== (r.color ?? '')) void setField('role', r.id, 'color', v || null);
-                  }}
-                />
+                <div className="directory-color">
+                  <input type="color" aria-label={`Цвет роли ${r.name}`} data-testid={`role-color-${r.id}`}
+                    value={pickerColor(r.color ?? DEFAULT_COLOR)}
+                    onChange={(e) => void setField('role', r.id, 'color', e.target.value)} />
+                  {r.color ? <button type="button" className="directory-clear-color" aria-label={`Сбросить цвет роли ${r.name}`}
+                    onClick={() => void setField('role', r.id, 'color', null)}>Сбросить</button> : <span className="muted">Не задан</span>}
+                </div>
                 {r.archivedAt ? <span className="badge">архив</span> : null}
                 <button type="button" data-testid={`role-archive-${r.id}`} onClick={() => void toggleArchive('role', r.id, r.archivedAt)}>
                   {r.archivedAt ? 'Вернуть' : 'В архив'}
@@ -135,7 +134,7 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
             ))}
           </ul>
           <div className="add-row">
-            <input data-testid="new-role-name" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} placeholder="Новая роль" />
+            <label className="directory-add-field">Новая роль<input data-testid="new-role-name" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} placeholder="Новая роль" /></label>
             <button type="button" data-testid="add-role" onClick={() => void addRole()}>
               Добавить роль
             </button>
@@ -158,16 +157,9 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
                     if (v && v !== w.name) void setField('workType', w.id, 'name', v);
                   }}
                 />
-                <input
-                  aria-label={`Цвет типа работы ${w.name}`}
-                  data-testid={`work-type-color-${w.id}`}
-                  defaultValue={w.color}
-                  key={`${w.id}-${w.name}-color`}
-                  onBlur={(e) => {
-                    const v = e.target.value.trim();
-                    if (v && v !== w.color) void setField('workType', w.id, 'color', v);
-                  }}
-                />
+                <div className="directory-color"><input type="color" aria-label={`Цвет типа работы ${w.name}`}
+                  data-testid={`work-type-color-${w.id}`} value={pickerColor(w.color)}
+                  onChange={(e) => void setField('workType', w.id, 'color', e.target.value)} /></div>
                 {w.archivedAt ? <span className="badge">архив</span> : null}
                 <button type="button" data-testid={`work-type-archive-${w.id}`} onClick={() => void toggleArchive('workType', w.id, w.archivedAt)}>
                   {w.archivedAt ? 'Вернуть' : 'В архив'}
@@ -177,7 +169,7 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
           </ul>
           <div className="add-row">
             <input data-testid="new-work-type-name" value={newWorkTypeName} onChange={(e) => setNewWorkTypeName(e.target.value)} placeholder="Новый тип работы" />
-            <input data-testid="new-work-type-color" value={newWorkTypeColor} onChange={(e) => setNewWorkTypeColor(e.target.value)} aria-label="Цвет нового типа работы" />
+            <label className="directory-new-color">Цвет<input type="color" data-testid="new-work-type-color" value={pickerColor(newWorkTypeColor)} onChange={(e) => setNewWorkTypeColor(e.target.value)} aria-label="Цвет нового типа работы" /></label>
             <button type="button" data-testid="add-work-type" onClick={() => void addWorkType()}>
               Добавить тип
             </button>
@@ -230,6 +222,7 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
           </div>
         </div>
       ) : null}
+      </div>
     </section>
   );
 }

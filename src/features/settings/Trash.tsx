@@ -1,5 +1,6 @@
 /** Trash screen: removed groups, restore and retention purge (T23). */
 import { useCallback, useMemo, useState } from 'react';
+import { formatLocalDate } from '../../platform/displayDate';
 import type { Workspace } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
 import { daysLeft, groupTaskIds, restoreGroup, trashRetentionDays } from '../../application/trash';
@@ -13,7 +14,7 @@ export interface TrashProps {
 function formatInstant(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return formatLocalDate(date);
 }
 
 export function Trash({ ws, dispatch, now }: TrashProps) {
@@ -83,7 +84,7 @@ export function Trash({ ws, dispatch, now }: TrashProps) {
         </button>
       </div>
       {groups.length === 0 ? (
-        <p className="muted" data-testid="trash-empty">
+        <p className="muted settings-empty" data-testid="trash-empty">
           Корзина пуста
         </p>
       ) : (

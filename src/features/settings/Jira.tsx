@@ -46,7 +46,8 @@ export function Jira({ ws, dispatch }: JiraProps) {
     <section className="panel jira-settings" data-testid="jira-settings">
       <h2>Jira</h2>
       <p className="muted">Указывается базовый адрес одного сервера. Приложение не выполняет API-запросы к Jira.</p>
-      <label>
+      <div className="settings-card jira-address"><h3>Базовый адрес Jira</h3>
+      <label className="settings-field">
         Базовый адрес Jira
         <input
           data-testid="jira-base-url"
@@ -56,7 +57,7 @@ export function Jira({ ws, dispatch }: JiraProps) {
           placeholder="https://jira.example.org"
         />
       </label>
-      <button type="button" data-testid="jira-save" onClick={() => void save(value)}>
+      <button type="button" className="btn btn-primary" data-testid="jira-save" onClick={() => void save(value)}>
         Сохранить адрес
       </button>
       {error ? (
@@ -81,8 +82,9 @@ export function Jira({ ws, dispatch }: JiraProps) {
       <p data-testid="jira-no-api" className="muted">
         API-запросы к Jira не выполняются, синхронизация задач отключена.
       </p>
+      </div>
 
-      <h3>Расширения</h3>
+      <div className="settings-card jira-extensions"><h3>Расширения</h3>
       <ul data-testid="jira-extensions">
         {listExtensions().map((ext) => (
           <li key={ext.id} data-testid={`extension-${ext.id}`}>
@@ -95,6 +97,7 @@ export function Jira({ ws, dispatch }: JiraProps) {
           </li>
         ))}
       </ul>
+      </div>
     </section>
   );
 }

@@ -35,6 +35,15 @@ class MemoryStorage implements Storage {
 }
 
 describe('T33 the preferences of the device', () => {
+  it('stores supported date formats and rejects unknown formats', async () => {
+    const store = new MemoryStorage();
+    await savePreferences({ general: { dateFormat: 'yyyy-MM-dd' } }, store);
+    expect(loadPreferences(PREFERENCES_VERSION, store).general.dateFormat).toBe('yyyy-MM-dd');
+    await savePreferences({ general: { dateFormat: 'dd/MM/yyyy' } }, store);
+    expect(loadPreferences(PREFERENCES_VERSION, store).general.dateFormat).toBe('dd/MM/yyyy');
+    store.setItem(PREFERENCES_KEY, JSON.stringify({ version: PREFERENCES_VERSION, general: { dateFormat: 'unknown' } }));
+    expect(loadPreferences(PREFERENCES_VERSION, store).general.dateFormat).toBe('dd.MM.yyyy');
+  });
   it('T33 the first run applies the approved values', () => {
     const prefs = loadPreferences(PREFERENCES_VERSION, new MemoryStorage());
     expect(prefs.general.language).toBe('ru');

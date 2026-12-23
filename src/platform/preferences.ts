@@ -15,7 +15,10 @@ export const LEGACY_SHELL_KEY = 'traceteam.prefs';
 export const LEGACY_PLANNER_KEY = 'traceteam.planner.prefs';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
-export type DateFormat = 'dd.MM.yyyy';
+export type DateFormat = 'dd.MM.yyyy' | 'dd/MM/yyyy' | 'yyyy-MM-dd';
+export function isDateFormat(value: unknown): value is DateFormat {
+  return value === 'dd.MM.yyyy' || value === 'dd/MM/yyyy' || value === 'yyyy-MM-dd';
+}
 export type PlannerScale = '1' | '2';
 export type BacklogPanelPosition = 'bottom' | 'side';
 
@@ -164,7 +167,7 @@ function migrateLegacy(legacy: LegacyPreferences, target: Preferences): Preferen
     prefs.general.theme = legacy.theme;
   }
   if (legacy.language === 'ru') prefs.general.language = 'ru';
-  if (legacy.dateFormat === 'dd.MM.yyyy') prefs.general.dateFormat = 'dd.MM.yyyy';
+  if (isDateFormat(legacy.dateFormat)) prefs.general.dateFormat = legacy.dateFormat;
   if (legacy.firstDayOfWeek === 1) prefs.general.firstDayOfWeek = 1;
   if (legacy.plannerScale === '1' || legacy.plannerScale === '2') prefs.planner.scale = legacy.plannerScale;
   if (legacy.panelPosition === 'bottom' || legacy.panelPosition === 'side') {
@@ -191,7 +194,7 @@ function readCurrent(parsed: Record<string, unknown>, target: Preferences): Pref
     const g = general as Record<string, unknown>;
     if (g.language === 'ru') prefs.general.language = 'ru';
     if (g.theme === 'system' || g.theme === 'light' || g.theme === 'dark') prefs.general.theme = g.theme;
-    if (g.dateFormat === 'dd.MM.yyyy') prefs.general.dateFormat = 'dd.MM.yyyy';
+    if (isDateFormat(g.dateFormat)) prefs.general.dateFormat = g.dateFormat;
     if (g.firstDayOfWeek === 1) prefs.general.firstDayOfWeek = 1;
   }
   const planner = parsed.planner;

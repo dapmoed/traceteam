@@ -1,7 +1,8 @@
 /** Task change history tab (T21): local events of the selected work and its parent. */
 import { useMemo } from 'react';
 import type { Workspace } from '../../domain/model';
-import { describeTaskEvent, formatNoteTime, selectTaskHistory, taskShortLabel } from '../../application/notes';
+import { describeTaskEvent, selectTaskHistory, taskShortLabel } from '../../application/notes';
+import { formatDisplayTimestamp as formatNoteTime } from '../../platform/displayDate';
 
 export interface TaskHistoryProps {
   ws: Workspace;

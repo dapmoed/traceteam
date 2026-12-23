@@ -201,16 +201,19 @@ export function Backup({ prefs, onChanged, today, port }: BackupProps) {
           <strong data-testid="backup-keep-value">{keep}</strong> последних успешных дневных копий;
           ручные копии не удаляются.
         </p>
-        <label className="backup-field">
-          <span>Глубина хранения дневных копий</span>
+        <label className="backup-field backup-range-field">
+          <span>Глубина хранения дневных копий: <output>{keep}</output></span>
           <input
-            type="number"
+            type="range"
+            className="settings-range"
+            aria-label="Глубина хранения дневных копий"
             min={1}
             max={365}
             value={keep}
             data-testid="backup-keep"
             onChange={(event) => handleKeep(Number(event.target.value))}
           />
+          <small>От 1 до 365 копий</small>
         </label>
         {rotation.length > 0 ? (
           <p className="muted" data-testid="backup-rotation">

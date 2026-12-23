@@ -44,5 +44,5 @@ test('T24 a manual correction is saved and shown in the list', async ({ page }) 
   await page.getByTestId('calendar-manual-save').click();
 
   await expect(page.getByTestId('calendar-notice')).toContainText('Ручная поправка сохранена');
-  await expect(page.getByTestId('calendar-overrides')).toContainText('2026-11-04');
+  await expect(page.getByTestId('calendar-overrides')).toContainText('04.11.2026');
 });

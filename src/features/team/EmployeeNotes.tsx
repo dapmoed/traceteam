@@ -1,5 +1,6 @@
 /** Private notes of the team lead about an employee (T26, T21). */
 import { useCallback, useState } from 'react';
+import { formatLocalDate } from '../../platform/displayDate';
 import type { Note } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
 
@@ -12,13 +13,7 @@ export interface EmployeeNotesProps {
 function formatNoteTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProps) {

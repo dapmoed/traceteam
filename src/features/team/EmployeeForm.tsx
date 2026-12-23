@@ -15,6 +15,16 @@ export interface EmployeeFormProps {
 }
 
 const DEFAULT_COLOR = '#66C58B';
+const COLOR_PRESETS = [
+  ['Зелёный', '#66C58B'], ['Бирюзовый', '#26B8B0'], ['Синий', '#5B8DEF'],
+  ['Фиолетовый', '#A78BFA'], ['Розовый', '#F59799'], ['Красный', '#E86A6A'],
+  ['Оранжевый', '#F2A65A'], ['Жёлтый', '#E6C65A'],
+] as const;
+
+export function pickerColor(color: string): string {
+  if (/^#[0-9a-f]{3}$/i.test(color)) return `#${color.slice(1).split('').map((digit) => digit + digit).join('')}`;
+  return /^#[0-9a-f]{6,8}$/i.test(color) ? color.slice(0, 7) : DEFAULT_COLOR;
+}
 
 export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }: EmployeeFormProps) {
   const editing = Boolean(employee);
@@ -118,10 +128,26 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
           ))}
         </select>
       </label>
-      <label>
-        Цвет
-        <input data-testid="employee-color" value={color} onChange={(e) => setColor(e.target.value)} />
-      </label>
+      <div className="employee-color-field">
+        <span>Цвет</span>
+        <div className="employee-color-options" role="group" aria-label="Базовые цвета">
+          {COLOR_PRESETS.map(([name, value]) => (
+            <button
+              key={value}
+              type="button"
+              className="employee-color-swatch"
+              style={{ backgroundColor: value }}
+              aria-label={name}
+              aria-pressed={pickerColor(color).toLowerCase() === value.toLowerCase()}
+              onClick={() => setColor(value)}
+            />
+          ))}
+          <label className={`employee-custom-color${COLOR_PRESETS.some(([, value]) => value.toLowerCase() === pickerColor(color).toLowerCase()) ? '' : ' is-selected'}`} title="Выбрать другой цвет">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M3 21l5-1 11-11a3.54 3.54 0 0 0-5-5L3 15v6Z" /><path d="m5 17 2 2" /></svg>
+            <input type="color" aria-label="Выбрать другой цвет" data-testid="employee-color" value={pickerColor(color)} onChange={(e) => setColor(e.target.value)} />
+          </label>
+        </div>
+      </div>
       {employee?.archivedAt ? <p data-testid="employee-archived-note">Сотрудник в архиве: новые назначения недоступны, история сохранена.</p> : null}
       {error ? (
         <p className="form-error" role="alert" data-testid="employee-error">
@@ -129,16 +155,16 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
         </p>
       ) : null}
       <div className="form-actions">
-        <button type="submit" data-testid="employee-submit" disabled={busy}>
+        <button type="submit" className="btn btn-primary" data-testid="employee-submit" disabled={busy}>
           {editing ? 'Сохранить' : 'Создать'}
         </button>
         {editing ? (
-          <button type="button" data-testid="employee-archive" onClick={() => void archiveToggle()} disabled={busy}>
+          <button type="button" className="btn" data-testid="employee-archive" onClick={() => void archiveToggle()} disabled={busy}>
             {employee?.archivedAt ? 'Вернуть из архива' : 'В архив'}
           </button>
         ) : null}
         {onCancel ? (
-          <button type="button" data-testid="employee-cancel" onClick={onCancel} disabled={busy}>
+          <button type="button" className="btn" data-testid="employee-cancel" onClick={onCancel} disabled={busy}>
             Отмена
           </button>
         ) : null}

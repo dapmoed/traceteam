@@ -1,7 +1,8 @@
 /** Shared notes/comments thread component (T21 card, reused by team in T26). */
 import { useState } from 'react';
 import type { Workspace } from '../../domain/model';
-import { formatNoteTime, selectNotes, type NoteScope } from '../../application/notes';
+import { selectNotes, type NoteScope } from '../../application/notes';
+import { formatDisplayTimestamp as formatNoteTime } from '../../platform/displayDate';
 import type { DispatchCommand } from '../team/EmployeeForm';
 
 export interface NotesProps {

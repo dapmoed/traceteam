@@ -12,6 +12,38 @@ function itemByName(page: Page, name: string) {
   return page.getByTestId('team-list').getByRole('button', { name: new RegExp(name) });
 }
 
+test('adding an employee opens a modal and closes on cancel, Escape or creation', async ({ page }) => {
+  await openTeam(page);
+  const add = page.getByTestId('team-add');
+  const dialog = page.getByRole('dialog', { name: 'Новый сотрудник' });
+  await add.click();
+  await expect(dialog).toBeVisible();
+  const fieldHeights = await dialog.locator('input[type="text"], input:not([type]), select').evaluateAll((fields) =>
+    fields.map((field) => field.getBoundingClientRect().height),
+  );
+  expect(new Set(fieldHeights).size).toBe(1);
+  const palettePositions = await dialog.locator('.employee-color-swatch, .employee-custom-color').evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().top),
+  );
+  expect(new Set(palettePositions).size).toBe(1);
+  await expect(page.getByTestId('employee-name')).toBeFocused();
+  await page.getByTestId('employee-cancel').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await add.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await add.click();
+  await page.getByTestId('employee-name').fill('Тестовый Сотрудник');
+  await dialog.getByRole('button', { name: 'Синий' }).click();
+  await expect(dialog.getByRole('button', { name: 'Синий' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('employee-color')).toHaveValue('#5b8def');
+  await page.getByTestId('employee-submit').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(itemByName(page, 'Тестовый Сотрудник')).toBeVisible();
+  await expect(itemByName(page, 'Тестовый Сотрудник').locator('.team-avatar')).toHaveCSS('background-color', 'rgb(91, 141, 239)');
+});
+
 test('T26 the team list and the profile show the selected employee', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTeam(page);

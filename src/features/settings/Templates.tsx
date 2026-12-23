@@ -138,6 +138,7 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
       ) : null}
       <div className="templates-layout">
         <div className="templates-list">
+          <div className="templates-list-title">Шаблоны</div>
           <ul>
             {active.map((t) => (
               <li key={t.id} data-testid={`template-item-${t.id}`} aria-current={selected?.id === t.id ? 'true' : undefined}>
@@ -159,14 +160,14 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
               Шаблонов пока нет.
             </p>
           ) : null}
-          <div className="add-row">
+          <div className="templates-new">
             <input
               data-testid="new-template-name"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Название шаблона"
             />
-            <button type="button" data-testid="create-template" onClick={() => void createTemplate()}>
+            <button type="button" className="btn btn-primary" data-testid="create-template" onClick={() => void createTemplate()}>
               Создать шаблон
             </button>
           </div>
@@ -174,7 +175,9 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
 
         {selected ? (
           <div className="template-editor" data-testid={`template-editor-${selected.id}`}>
-            <label>
+            <h2>Параметры шаблона</h2>
+            <div className="template-fields">
+            <label className="template-field">
               Название
               <input
                 key={`${selected.id}-${selected.name}`}
@@ -186,12 +189,13 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
                 }}
               />
             </label>
-            <label>
+            <label className="template-field">
               Описание
               <input
                 key={`${selected.id}-${selected.name}-desc`}
                 data-testid={`template-description-${selected.id}`}
                 defaultValue={selected.description ?? ''}
+                placeholder="Необязательно"
                 onBlur={(e) => {
                   const v = e.target.value;
                   if (v !== (selected.description ?? '')) {
@@ -200,32 +204,39 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
                 }}
               />
             </label>
+            </div>
 
-            <h3>Строки шаблона</h3>
-            <ul data-testid="template-rows">
+            <section className="template-section">
+            <h3>Строки шаблона <span className="template-count">{rows.length}</span></h3>
+            <ul className="template-items" data-testid="template-rows">
               {rows.map((row) => (
                 <li key={row.id} data-testid={`template-row-${row.id}`}>
-                  <span>{row.title}</span>{' '}
+                  <div className="template-item-main"><strong>{row.title}</strong>
                   <span className="muted">
                     {row.durationDays ? `${row.durationDays} дн.` : 'без длительности'}
                     {row.estimateMin !== null ? ` · ${Math.round((row.estimateMin / 60) * 10) / 10} ч` : ''}
-                  </span>{' '}
-                  <button type="button" data-testid={`row-repeat-${row.id}`} onClick={() => void repeatRow(row.id)}>
+                  </span></div>
+                  <div className="template-item-actions"><button type="button" className="btn btn-ghost" data-testid={`row-repeat-${row.id}`} onClick={() => void repeatRow(row.id)}>
                     Повторить
-                  </button>{' '}
-                  <button type="button" data-testid={`row-remove-${row.id}`} onClick={() => void removeRow(row.id)}>
-                    Удалить
                   </button>
+                  <button type="button" className="btn btn-ghost" data-testid={`row-remove-${row.id}`} onClick={() => void removeRow(row.id)}>
+                    Удалить
+                  </button></div>
                 </li>
               ))}
             </ul>
-            <div className="add-row">
+            <div className="template-add-box">
+              <h4>Добавить строку</h4>
+              <div className="template-row-fields">
+              <label className="template-field">Название работы
               <input
                 data-testid="new-row-title"
                 value={rowTitle}
                 onChange={(e) => setRowTitle(e.target.value)}
                 placeholder="Название работы"
               />
+              </label>
+              <label className="template-field">Тип работы
               <select data-testid="new-row-worktype" value={rowWorkType} onChange={(e) => setRowWorkType(e.target.value)}>
                 <option value="">Без типа</option>
                 {ws.workTypes
@@ -236,25 +247,33 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
                     </option>
                   ))}
               </select>
+              </label>
+              <label className="template-field">Длительность, дн.
               <input
                 data-testid="new-row-duration"
                 value={rowDuration}
                 onChange={(e) => setRowDuration(e.target.value)}
-                placeholder="Длительность, дн."
+                placeholder="—"
               />
+              </label>
+              <label className="template-field">Оценка, мин
               <input
                 data-testid="new-row-estimate"
                 value={rowEstimate}
                 onChange={(e) => setRowEstimate(e.target.value)}
-                placeholder="Оценка, мин"
+                placeholder="—"
               />
-              <button type="button" data-testid="add-row" onClick={() => void addRow()}>
+              </label>
+              </div>
+              <div className="template-add-actions"><button type="button" className="btn btn-primary" data-testid="add-row" onClick={() => void addRow()}>
                 Добавить строку
-              </button>
+              </button></div>
             </div>
+            </section>
 
-            <h3>Связи строк</h3>
-            <ul data-testid="template-edges">
+            <section className="template-section">
+            <h3>Связи строк <span className="template-count">{edges.length}</span></h3>
+            <ul className="template-items" data-testid="template-edges">
               {edges.map((edge) => {
                 const pred = rows.find((r) => r.id === edge.predecessorRowId);
                 const succ = rows.find((r) => r.id === edge.successorRowId);
@@ -265,6 +284,7 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
                     </span>{' '}
                     <button
                       type="button"
+                      className="btn btn-ghost"
                       data-testid={`edge-remove-${edge.predecessorRowId}-${edge.successorRowId}`}
                       onClick={() =>
                         void run({
@@ -281,31 +301,41 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
                 );
               })}
             </ul>
-            <div className="add-row">
+            <div className="template-add-box">
+              <h4>Добавить связь</h4>
+              <div className="template-edge-fields">
+              <label className="template-field">Предшественник
               <select data-testid="edge-pred" value={predRowId} onChange={(e) => setPredRowId(e.target.value)}>
-                <option value="">Предшественник</option>
+                <option value="">Выберите строку</option>
                 {rows.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.title}
                   </option>
                 ))}
               </select>
+              </label>
+              <span className="template-edge-arrow" aria-hidden="true">→</span>
+              <label className="template-field">Преемник
               <select data-testid="edge-succ" value={succRowId} onChange={(e) => setSuccRowId(e.target.value)}>
-                <option value="">Преемник</option>
+                <option value="">Выберите строку</option>
                 {rows.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.title}
                   </option>
                 ))}
               </select>
-              <button type="button" data-testid="add-edge" onClick={() => void addEdge()}>
+              </label>
+              <button type="button" className="btn btn-primary" data-testid="add-edge" onClick={() => void addEdge()}>
                 Добавить связь
               </button>
+              </div>
             </div>
+            </section>
 
-            <div className="form-actions">
+            <div className="template-delete-actions">
               <button
                 type="button"
+                className="btn template-delete"
                 data-testid={`template-delete-${selected.id}`}
                 onClick={() => void run({ type: 'deleteTemplate', templateId: selected.id })}
               >

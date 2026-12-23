@@ -1,7 +1,6 @@
 /** First stage of the daily: composite tasks of the lead analysts (T27). */
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { AgendaBlock } from '../../domain/agenda';
-import { deadlineText } from '../../domain/agenda';
 
 export interface AnalystStageProps {
   blocks: Array<AgendaBlock & { discussed: Set<string> }>;
@@ -50,7 +49,7 @@ export function AnalystStage({
                   {parent.closedCount} / {parent.totalCount} · {parent.percent}%
                 </span>
                 <span className={parent.overdue ? 'daily-deadline is-overdue' : 'daily-deadline'}>
-                  Срок {deadlineText(parent.deadline)}
+                  Срок {parent.deadline ? formatRu(parent.deadline) : '—'}
                 </span>
                 <button
                   type="button"

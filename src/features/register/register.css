@@ -197,6 +197,39 @@
 .employee-note-time { font-size: var(--fs-xs); color: var(--text-muted); }
 .employee-note-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .team-import-panel { border-top: 1px solid var(--border); padding: 12px 16px; }
+.team-employee-dialog {
+  width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px);
+  padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  background: var(--bg-elevated); color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+.team-employee-dialog::backdrop { background: rgba(8, 14, 20, 0.55); }
+.team-employee-dialog .employee-form { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.team-employee-dialog .employee-form h3 { margin: 0 0 4px; }
+.team-employee-dialog .employee-form label { display: flex; flex-direction: column; gap: 5px; color: var(--text-muted); }
+.team-employee-dialog .employee-form input,
+.team-employee-dialog .employee-form select {
+  width: 100%; height: 40px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-input); color: var(--text); font: inherit;
+}
+.team-employee-dialog .form-actions { display: flex; gap: 8px; }
+.employee-color-field { display: flex; flex-direction: column; gap: 8px; color: var(--text-muted); }
+.employee-color-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.employee-color-swatch {
+  width: 32px; height: 32px; border: 2px solid transparent; border-radius: 50%; cursor: pointer;
+}
+.employee-color-swatch[aria-pressed='true'] { outline: 2px solid var(--text); outline-offset: 2px; }
+.employee-color-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.employee-form label.employee-custom-color {
+  position: relative; display: inline-flex; flex: none; width: 32px; height: 32px;
+  align-items: center; justify-content: center; border: 1px solid #7890a3;
+  border-radius: 50%; background: #263b4b; color: #d9e8f5; cursor: pointer;
+}
+.employee-custom-color svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.employee-custom-color.is-selected, .employee-custom-color:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.employee-form .employee-custom-color input[type='color'] {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
 
 /* Daily screen (T27) */
 .daily-screen { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }

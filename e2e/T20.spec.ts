@@ -1,5 +1,33 @@
 import { test, expect, type Page } from '@playwright/test';
 
+for (const screen of [
+  { nav: 'nav-register', button: 'register-create', dialog: 'register-create-dialog' },
+  { nav: 'nav-daily', button: 'daily-create', dialog: 'daily-create-dialog' },
+]) {
+  test(`task creation is modal on ${screen.nav}`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId(screen.nav).click();
+    const button = page.getByTestId(screen.button);
+    await button.click();
+    const dialog = page.getByRole('dialog', { name: 'Создание задачи' });
+    await expect(dialog).toHaveAttribute('data-testid', screen.dialog);
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveJSProperty('open', true);
+    const heights = await dialog.locator('[data-testid="quick-title"], [data-testid="quick-jira"], [data-testid="quick-template"]')
+      .evaluateAll((fields) => fields.map((field) => field.getBoundingClientRect().height));
+    expect(new Set(heights).size).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+    await button.click();
+    const before = await activeCount(page);
+    await page.getByTestId('quick-title').fill('Новая тестовая задача');
+    await page.getByTestId('quick-submit').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('workspace-demo')).toHaveAttribute('data-active', String(before + 1));
+  });
+}
+
 async function activeCount(page: Page): Promise<number> {
   return Number(await page.getByTestId('workspace-demo').getAttribute('data-active'));
 }

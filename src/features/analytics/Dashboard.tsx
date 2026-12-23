@@ -7,7 +7,8 @@
  */
 import { useMemo, useState } from 'react';
 import type { DateOnly, Workspace } from '../../domain/model';
-import { addDays, formatRu } from '../../domain/model';
+import { addDays } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { analyticsView, hours } from '../../application/analytics';
 import { reportFilter, type ReportFilter } from '../../domain/reportFilter';
 import { Filters } from './Filters';

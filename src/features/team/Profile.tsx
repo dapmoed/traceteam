@@ -1,7 +1,7 @@
 /** Profile of the selected employee with the tabs of the approved variant 3 (T26). */
 import { useMemo, useState } from 'react';
 import type { Range, Workspace } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Command, Result } from '../../application/contracts';
 import { personView } from '../../application/personView';
 import { analyticsView, hours as hoursText } from '../../application/analytics';

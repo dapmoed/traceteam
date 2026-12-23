@@ -1,5 +1,5 @@
 /** Agreed deadlines, renegotiations, risk and the interruptions of the work (T31). */
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { AnalyticsView } from '../../application/analytics';
 
 export interface DeadlinesProps {

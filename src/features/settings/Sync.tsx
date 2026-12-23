@@ -6,6 +6,7 @@
  * receives the keys of the devices: the native layer does the pairing.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { formatLocalDate } from '../../platform/displayDate';
 import type {
   DeviceSummary,
   DiscoveredService,
@@ -26,13 +27,7 @@ export function formatLastSuccess(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value <= 0) return 'обмена ещё не было';
   const date = new Date(value * 1000);
   if (Number.isNaN(date.getTime())) return 'дата неизвестна';
-  return date.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 /** The remaining life of the QR code for the screen. The expiry is in seconds. */

@@ -1,5 +1,5 @@
 import type { Atomic, AtomicStatus, Cycle, Period, Task, WorkType } from '../../domain/model';
-import { formatRu } from '../../domain/model';
+import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 
 const STATUS_LABEL: Record<AtomicStatus, string> = {
   open: 'Открыта',
