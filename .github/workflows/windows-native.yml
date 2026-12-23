@@ -1,0 +1,112 @@
+name: windows-native
+
+# Нативные проверки Windows: сборка, Rust-тесты, модульные и сквозные тесты.
+# Запускается вручную (workflow_dispatch) или при пуше в ветку MVP.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/traceteam-mvp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: "true"
+
+jobs:
+  check:
+    name: Типы и линт
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Установка зависимостей
+        run: npm ci
+      - name: tsc --noEmit и eslint
+        run: npm run check
+
+  unit:
+    name: Модульные тесты (vitest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Установка зависимостей
+        run: npm ci
+      - name: vitest run
+        run: npm run test:unit
+
+  rust:
+    name: Rust-тесты (cargo test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - name: Установка зависимостей
+        run: npm ci
+      - name: Сборка фронтенда
+        # Без dist/ сценарий Tauri не стартует: frontendDist = ../dist
+        run: npm run build
+      - name: cargo test
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: cargo clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+  e2e:
+    name: Сквозные тесты (Playwright)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Установка зависимостей
+        run: npm ci
+      - name: Установка браузеров Playwright
+        run: npx playwright install chromium webkit
+      - name: playwright test
+        run: npx playwright test
+
+  bundle:
+    name: Нативная сборка (tauri build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - name: Установка зависимостей
+        run: npm ci
+      - name: Сборка нативного пакета
+        run: npm run tauri -- build
+      - name: Сбор инструкций установки
+        run: ls src-tauri/target/release/bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: traceteam-windows-bundle
+          path: src-tauri/target/release/bundle
+          retention-days: 14
