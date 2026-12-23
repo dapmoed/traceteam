@@ -1,0 +1,275 @@
+/**
+ * The native calls of the maintenance (T34).
+ *
+ * Inside Tauri the copies are written by the native side into the chosen
+ * folder and the restore replaces the database file. In the browser stand the
+ * port works with a demo set of copies: nothing is written to the disk and
+ * the screen says so.
+ */
+import { invoke } from '@tauri-apps/api/core';
+import type { Result } from '../application/contracts';
+import { err, ok } from '../application/contracts';
+import { normalizeNativeError } from '../application/tauriAdapter';
+import type {
+  BackupCopy,
+  MaintenanceResult,
+  MaintenanceStatus,
+  VerifyResult,
+} from '../application/maintenance';
+import { dailyCopyName, manualCopyName } from '../application/maintenance';
+import { isTauriRuntime } from './runtime';
+
+export interface BackupEntryDto {
+  name: string;
+  kind: string;
+  size: number;
+  path: string;
+}
+
+export interface BackupStatusDto {
+  folder: string;
+  keep: number;
+  copies: BackupEntryDto[];
+  missed: boolean;
+  encrypted: boolean;
+}
+
+export interface MaintenanceResultDto {
+  ok: boolean;
+  message: string;
+  copies: BackupEntryDto[];
+  generationId: string;
+}
+
+export interface VerifyResultDto {
+  ok: boolean;
+  message: string;
+}
+
+/** The port of the maintenance: the screen works with this interface only. */
+export interface MaintenancePort {
+  /** Whether the copies are written to the disk of the machine. */
+  readonly real: boolean;
+  status(folder: string | null, keep: number, today: string): Promise<Result<MaintenanceStatus>>;
+  run(
+    folder: string | null,
+    keep: number,
+    day: string,
+    manual: boolean,
+    stamp: string,
+  ): Promise<Result<MaintenanceResult>>;
+  verify(source: string): Promise<Result<VerifyResult>>;
+  restore(folder: string | null, source: string): Promise<Result<MaintenanceResult>>;
+  chooseFolder(): Promise<Result<string | null>>;
+}
+
+function toCopy(entry: BackupEntryDto): BackupCopy {
+  return {
+    name: entry.name,
+    kind: (entry.kind as BackupCopy['kind']) ?? 'daily',
+    size: entry.size,
+    path: entry.path,
+  };
+}
+
+/** The port of the desktop application. */
+export function nativeMaintenancePort(): MaintenancePort {
+  return {
+    real: true,
+    async status(folder, keep, today) {
+      try {
+        const dto = await invoke<BackupStatusDto>('backup_status', { folder, keep, today });
+        return ok({
+          folder: dto.folder,
+          keep: dto.keep,
+          copies: dto.copies.map(toCopy),
+          missed: dto.missed,
+          encrypted: dto.encrypted,
+        });
+      } catch (e) {
+        return { ok: false, error: normalizeNativeError(e) };
+      }
+    },
+    async run(folder, keep, day, manual, stamp) {
+      try {
+        const dto = await invoke<MaintenanceResultDto>('run_backup', {
+          folder,
+          keep,
+          today: day,
+          manual,
+          stamp,
+        });
+        return ok({
+          ok: dto.ok,
+          message: dto.message,
+          copies: dto.copies.map(toCopy),
+          generationId: dto.generationId,
+        });
+      } catch (e) {
+        return { ok: false, error: normalizeNativeError(e) };
+      }
+    },
+    async verify(source) {
+      try {
+        const dto = await invoke<VerifyResultDto>('verify_backup', { source });
+        return ok({ ok: dto.ok, message: dto.message });
+      } catch (e) {
+        return { ok: false, error: normalizeNativeError(e) };
+      }
+    },
+    async restore(folder, source) {
+      try {
+        const dto = await invoke<MaintenanceResultDto>('restore_backup', { folder, source });
+        return ok({
+          ok: dto.ok,
+          message: dto.message,
+          copies: dto.copies.map(toCopy),
+          generationId: dto.generationId,
+        });
+      } catch (e) {
+        return { ok: false, error: normalizeNativeError(e) };
+      }
+    },
+    async chooseFolder() {
+      try {
+        const path = await invoke<string | null>('choose_backup_folder');
+        return ok(path ?? null);
+      } catch (e) {
+        return { ok: false, error: normalizeNativeError(e) };
+      }
+    },
+  };
+}
+
+const DEMO_KEY = 'traceteam.demo.backups';
+
+/** The demo copies of the stand: they are not written to the disk. */
+function demoCopies(today: string): BackupCopy[] {
+  const day = (offset: number) => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - offset);
+    return date.toISOString().slice(0, 10);
+  };
+  const copies: BackupCopy[] = [];
+  // The last seven days without a gap: the stand shows no missed copy.
+  for (const offset of [0, 1, 2, 3, 4, 5, 6]) {
+    const name = dailyCopyName(day(offset));
+    copies.push({
+      name,
+      kind: 'daily',
+      size: 512 * 1024,
+      path: `/Демо/копии/${name}`,
+    });
+  }
+  const manual = manualCopyName(`${day(0)}T09-15-00`);
+  copies.push({
+    name: manual,
+    kind: 'manual',
+    size: 512 * 1024,
+    path: `/Демо/копии/${manual}`,
+  });
+  return copies;
+}
+
+/**
+ * The port of the browser stand: the copies are kept in the local storage of
+ * the browser and the restore does not touch any file.
+ */
+export function demoMaintenancePort(today: string): MaintenancePort {
+  const read = (): BackupCopy[] => {
+    try {
+      const raw = localStorage.getItem(DEMO_KEY);
+      if (!raw) return demoCopies(today);
+      const parsed = JSON.parse(raw) as BackupCopy[];
+      return Array.isArray(parsed) ? parsed : demoCopies(today);
+    } catch {
+      return demoCopies(today);
+    }
+  };
+  const write = (copies: BackupCopy[]) => {
+    try {
+      localStorage.setItem(DEMO_KEY, JSON.stringify(copies));
+    } catch {
+      // The demo copies are not saved: the screen keeps working anyway.
+    }
+  };
+  const result = (copies: BackupCopy[], message: string): Result<MaintenanceResult> =>
+    ok({
+      ok: true,
+      message,
+      copies,
+      generationId: 'demo-generation',
+    });
+  return {
+    real: false,
+    async status(folder, keep) {
+      const copies = read();
+      const todayCopy = copies.find((copy) => copy.name === dailyCopyName(today));
+      return ok({
+        folder: folder ?? '/Демо/копии',
+        keep,
+        copies,
+        missed: !todayCopy,
+        encrypted: false,
+      });
+    },
+    async run(folder, keep, day, manual, stamp) {
+      const copies = read();
+      const name = manual ? manualCopyName(stamp) : dailyCopyName(day);
+      const copy: BackupCopy = {
+        name,
+        kind: manual ? 'manual' : 'daily',
+        size: 512 * 1024,
+        path: `${folder ?? '/Демо/копии'}/${name}`,
+      };
+      const next = [copy, ...copies.filter((item) => item.name !== name)].sort((a, b) =>
+        b.name.localeCompare(a.name),
+      );
+      const daily = next.filter((item) => item.kind === 'daily');
+      if (!manual && daily.length > keep) {
+        const outdated = new Set(
+          daily
+            .slice()
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .slice(0, daily.length - keep)
+            .map((item) => item.name),
+        );
+        const trimmed = next.filter((item) => !outdated.has(item.name));
+        write(trimmed);
+        return result(trimmed, `Копия создана: ${name}`);
+      }
+      write(next);
+      return result(next, `Копия создана: ${name}`);
+    },
+    async verify(source) {
+      const copies = read();
+      const found = copies.find((copy) => copy.path === source || copy.name === source);
+      if (!found) {
+        return ok({ ok: false, message: 'Файл копии не найден' });
+      }
+      return ok({
+        ok: true,
+        message: 'Копия проверена: целостность и версия схемы в порядке',
+      });
+    },
+    async restore(folder, source) {
+      const copies = read();
+      const found = copies.find((copy) => copy.path === source || copy.name === source);
+      if (!found) {
+        return err({
+          code: 'RESTORE_FAILED',
+          message: 'Файл копии не найден',
+          retryable: false,
+        });
+      }
+      return result(copies, `База восстановлена из копии ${found.name} (папка ${folder ?? '/Демо/копии'})`);
+    },    async chooseFolder() {
+      return ok(null);
+    },
+  };
+}
+
+/** The port of the current runtime. */
+export function maintenancePort(today: string): MaintenancePort {
+  return isTauriRuntime() ? nativeMaintenancePort() : demoMaintenancePort(today);
+}
