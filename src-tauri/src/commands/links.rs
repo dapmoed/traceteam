@@ -153,7 +153,15 @@ pub fn duplicate_key_warning(conn: &Connection, key: &str, exclude_task_id: Opti
 #[tauri::command]
 pub fn open_jira_issue(base_url: String, key: String) -> Result<String, AppErrorDto> {
     let url = format_issue_url(&base_url, &key)?;
-    tauri_plugin_opener::open_url(&url, None::<&str>)
-        .map_err(|_| err("OPEN_FAILED", "Не удалось открыть ссылку в браузере"))?;
-    Ok(url)
+    eprintln!("[trace] open_jira_issue: {url}");
+    match tauri_plugin_opener::open_url(&url, None::<&str>) {
+        Ok(()) => {
+            eprintln!("[trace] open_jira_issue: открыто");
+            Ok(url)
+        }
+        Err(e) => {
+            eprintln!("[trace] open_jira_issue: ошибка {e}");
+            Err(err("OPEN_FAILED", "Не удалось открыть ссылку в браузере"))
+        }
+    }
 }
