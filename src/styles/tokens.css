@@ -1,0 +1,112 @@
+:root {
+  color-scheme: light;
+  --fs-xs: 10px;
+  --fs-sm: 11px;
+  --fs-md: 12px;
+  --fs-base: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --header-h: 44px;
+  --toolbar-h: 52px;
+  --row-h: 56px;
+  --day-w: 20.9px;
+  --name-col-w: 166px;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Light theme */
+  --bg: #EEF2F6;
+  --bg-header: #FFFFFF;
+  --bg-panel: #FFFFFF;
+  --bg-calendar: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --bg-hover: #EDF2F7;
+  --bg-input: #F5F8FB;
+  --border: #D6DFE9;
+  --border-strong: #B9C7D6;
+  --text: #1B2733;
+  --text-muted: #67788B;
+  --text-soft: #8A99A9;
+  --accent: #0FA697;
+  --accent-strong: #0B8074;
+  --accent-soft: #DDF6F2;
+  --danger: #C0392B;
+  --warning: #B26A00;
+
+  --day-weekend-bg: #DCEAFD;
+  --day-weekend-head: #BDD9FA;
+  --day-weekend-text: #173E66;
+  --day-holiday-bg: #FFE0E0;
+  --day-holiday-head: #FFBCBC;
+  --day-holiday-text: #6B1E1E;
+  --day-today-bg: #E4F7F4;
+  --day-today-border: #16A394;
+  --day-today-head: #0C8076;
+  --day-absence-a: #E3EAF2;
+  --day-absence-b: #C9D5E2;
+
+  --status-open-bg: #98A6B6;
+  --status-open-fg: #111C29;
+  --status-analyst-bg: #F59799;
+  --status-analyst-fg: #431223;
+  --status-dev-bg: #66C58B;
+  --status-dev-fg: #082E1B;
+  --status-test-bg: #EDCA5A;
+  --status-test-fg: #392B06;
+  --status-review-bg: #356AB3;
+  --status-review-fg: #FFFFFF;
+  --status-paused-bg: #B94C0C;
+  --status-paused-fg: #FFFFFF;
+  --status-closed-bg: #603893;
+  --status-closed-fg: #FFFFFF;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0F1720;
+  --bg-header: #131C26;
+  --bg-panel: #192430;
+  --bg-calendar: #131C26;
+  --bg-elevated: #1E2B39;
+  --bg-hover: #223142;
+  --bg-input: #15202C;
+  --border: #2A3A4C;
+  --border-strong: #3B4E63;
+  --text: #E4EDF5;
+  --text-muted: #9FB0C2;
+  --text-soft: #76889A;
+  --accent: #22C3B2;
+  --accent-strong: #48C8B7;
+  --accent-soft: #123A3C;
+  --danger: #F07A7A;
+  --warning: #F0B04C;
+
+  --day-weekend-bg: #223F60;
+  --day-weekend-head: #2B537F;
+  --day-weekend-text: #E3F2FF;
+  --day-holiday-bg: #603242;
+  --day-holiday-head: #88384B;
+  --day-holiday-text: #FFF4F4;
+  --day-today-bg: #123A3C;
+  --day-today-border: #48C8B7;
+  --day-today-head: #106F69;
+  --day-absence-a: #293847;
+  --day-absence-b: #3C5061;
+
+  --status-open-bg: #98A6B6;
+  --status-open-fg: #111C29;
+  --status-analyst-bg: #F59799;
+  --status-analyst-fg: #431223;
+  --status-dev-bg: #66C58B;
+  --status-dev-fg: #082E1B;
+  --status-test-bg: #EDCA5A;
+  --status-test-fg: #392B06;
+  --status-review-bg: #356AB3;
+  --status-review-fg: #FFFFFF;
+  --status-paused-bg: #B94C0C;
+  --status-paused-fg: #FFFFFF;
+  --status-closed-bg: #603893;
+  --status-closed-fg: #FFFFFF;
+}

@@ -1,0 +1,859 @@
+/* Task modal card (T21, docs/design/task-modal.png). Uses light/dark tokens. */
+.task-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(8, 14, 20, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.task-modal {
+  position: relative;
+  width: min(880px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.task-modal-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 2;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+.task-modal-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px 0;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.task-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.task-card-kind-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 30px;
+  min-height: 22px;
+}
+.task-card-kind {
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.task-card-kind-line::before {
+  content: '·';
+  color: var(--text-soft);
+  order: 1;
+}
+.task-card-kind {
+  order: 2;
+}
+.task-card-kind-line > .jira-key-field {
+  order: 0;
+}
+.task-card-kind-line > .task-card-kind:first-child {
+  order: 0;
+}
+.task-card-kind-line > .task-card-kind:first-child::before {
+  content: none;
+}
+.task-card-header .jira-key-field {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.task-card-header .jira-key-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.task-card-header .jira-key-row input {
+  width: 96px;
+  flex: 0 0 auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.task-card-header .jira-key-row input:focus,
+.task-card-header .jira-key-row input:hover {
+  border-color: var(--border);
+  background: var(--bg-input);
+}
+.task-card-header .jira-open {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.task-card-header .jira-open:hover {
+  color: var(--accent-strong);
+  background: var(--bg-hover);
+}
+.task-card-title-input {
+  width: 100%;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 2px 4px;
+  margin-left: -4px;
+}
+.task-card-title-input:hover,
+.task-card-title-input:focus {
+  background: var(--bg-input);
+  border-color: var(--border);
+}
+.task-card-description-input {
+  width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 3px 4px;
+  margin-left: -4px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: none;
+  min-height: 34px;
+}
+.task-card-description-input:hover,
+.task-card-description-input:focus {
+  background: var(--bg-input);
+  border-color: var(--border);
+  color: var(--text);
+}
+.header-lead-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 4px;
+}
+.header-lead-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.header-lead-field select {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 3px 6px;
+  font-size: var(--fs-sm);
+}
+.task-deadline-block {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 14px;
+  align-items: start;
+  padding: 10px 14px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.task-deadline-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.task-deadline-label {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.task-deadline-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.task-card-header .required-mark {
+  color: var(--accent-strong);
+}
+.deadline-pencil,
+.jira-open {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
+  line-height: 1;
+}
+.deadline-pencil:hover {
+  color: var(--accent-strong);
+  background: var(--bg-hover);
+}
+.closed-on-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.closed-on-form input[type='date'] {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  font-size: var(--fs-md);
+}
+
+.task-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+  margin-top: 4px;
+}
+.task-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 8px 2px 9px;
+  font-size: var(--fs-base);
+  white-space: nowrap;
+  margin-bottom: -1px;
+}
+.task-tab:hover {
+  color: var(--text);
+}
+.task-tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.task-modal-tab-body {
+  padding: 14px 0 18px;
+  min-height: 300px;
+}
+.task-card-main.with-subtasks {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.task-subtasks {
+  border-right: 1px solid var(--border);
+  padding-right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.subtasks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.subtasks-head h3 {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 700;
+  color: var(--text);
+}
+.subtasks-progress {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.subtasks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subtask-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: 7px 8px;
+  color: var(--text);
+  min-width: 0;
+}
+.subtask-item:hover {
+  background: var(--bg-hover);
+}
+.subtask-item.selected {
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.subtask-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.subtask-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.subtask-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subtask-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subtask-chevron {
+  color: var(--accent);
+  flex: 0 0 auto;
+  font-size: 14px;
+}
+.subtasks-empty {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.subtask-add {
+  align-self: flex-start;
+  font-size: var(--fs-md);
+  color: var(--accent-strong);
+}
+.subtask-add:hover {
+  text-decoration: underline;
+}
+.subtask-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subtask-add-form input {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  font-size: var(--fs-md);
+  min-width: 0;
+  width: 100%;
+}
+.subtask-add-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.task-card-fields {
+  min-width: 0;
+}
+.atomic-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.card-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+.card-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  min-width: 0;
+}
+.card-field-wide {
+  grid-column: 1 / -1;
+}
+.card-field input,
+.card-field select,
+.card-field textarea,
+.jira-key-row input,
+.card-notes-input,
+.card-note-edit textarea {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: var(--fs-base);
+  min-width: 0;
+  width: 100%;
+}
+.card-field input:focus-visible,
+.card-field select:focus-visible,
+.card-field textarea:focus-visible,
+.jira-key-row input:focus-visible,
+.card-notes-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+.card-field input:disabled,
+.card-field select:disabled,
+.card-field textarea:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+.card-field textarea {
+  resize: vertical;
+}
+.card-field-wide.card-description-field textarea {
+  min-height: 68px;
+  resize: none;
+}
+.input-with-suffix {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.input-with-suffix input {
+  width: 100%;
+  padding-right: 48px;
+}
+.input-suffix {
+  position: absolute;
+  right: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.jira-key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.field-label {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.jira-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.jira-key-row input {
+  flex: 1;
+}
+.jira-open {
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  padding: 4px 6px;
+}
+.jira-open:hover {
+  color: var(--accent-strong);
+  background: var(--bg-hover);
+}
+.field-warning {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--warning);
+}
+.atomic-pause {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--bg-panel) 60%, transparent);
+}
+.card-pause-actions {
+  display: flex;
+  gap: 8px;
+}
+.card-periods {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.period-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.period-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.period-row + .period-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding-top: 8px;
+}
+.period-row-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.period-row-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px 10px;
+}
+.period-empty-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.period-row-grid .card-field input {
+  padding: 5px 7px;
+  font-size: var(--fs-md);
+}
+.card-period-none {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.card-periods-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.card-periods-actions .link-like {
+  font-size: var(--fs-md);
+}
+.card-periods-actions .link-like:disabled {
+  opacity: 0.5;
+  cursor: default;
+  text-decoration: none;
+}
+.card-unplan {
+  color: var(--text-muted);
+}
+.card-unplan:hover {
+  color: var(--danger);
+}
+.add-period-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.add-period-form input[type='date'] {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  font-size: var(--fs-md);
+}
+.card-first-plan {
+  margin: 0 0 0 auto;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.card-first-plan-label {
+  font-weight: 600;
+}
+.card-first-plan > span:last-child {
+  color: var(--accent-strong);
+}
+.task-modal .form-error,
+.deadline-dialog .form-error {
+  color: var(--danger);
+}
+.task-card-jira-error {
+  margin: 0 0 8px;
+  font-size: var(--fs-md);
+}
+
+.task-card-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card-notes {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card-notes-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-notes-head h4 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text);
+}
+.card-notes-subtitle {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.card-notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card-note {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  padding-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.card-note:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.card-note-body {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.card-note-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+}
+.card-note-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+}
+.card-notes-empty {
+  font-size: var(--fs-sm);
+  margin: 0;
+}
+.card-notes-add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card-notes-input {
+  resize: vertical;
+  min-height: 54px;
+}
+.card-notes-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-history {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.task-history-group h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+.task-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task-history-item {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 2px 10px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  font-size: var(--fs-sm);
+}
+.task-history-time {
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.task-history-text {
+  color: var(--text);
+}
+.task-history-comment {
+  grid-column: 2;
+  color: var(--text-muted);
+}
+
+.deadline-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(8, 14, 20, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.deadline-dialog {
+  width: min(430px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+.deadline-dialog h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+.deadline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--fs-md);
+}
+.deadline-label {
+  color: var(--text-muted);
+}
+.deadline-current {
+  font-weight: 600;
+}
+.deadline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.deadline-field input,
+.deadline-field textarea {
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: var(--fs-base);
+}
+.deadline-field textarea {
+  resize: vertical;
+}
+.deadline-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-modal-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-header);
+}
+.task-save-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  min-width: 0;
+}
+.task-save-status[data-state='saved'] {
+  color: var(--accent-strong);
+}
+.task-save-status[data-state='error'] {
+  color: var(--danger);
+}
+.task-retry {
+  font-size: var(--fs-md);
+  white-space: nowrap;
+}
+/* The card covers the calendar; do not leave a bar tooltip visible under the backdrop. */
+.planner-root:has(.task-modal-backdrop) .bar-tooltip {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .task-deadline-block {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .task-card-main.with-subtasks {
+    grid-template-columns: 1fr;
+  }
+  .task-subtasks {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding-right: 0;
+    padding-bottom: 12px;
+  }
+  .card-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .period-empty-grid {
+    grid-template-columns: 1fr;
+  }
+}

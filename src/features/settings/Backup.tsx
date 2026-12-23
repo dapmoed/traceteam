@@ -1,0 +1,359 @@
+/** Backup screen: the copies of the database and the restore (T34). */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Preferences } from '../../platform/preferences';
+import { savePreferences } from '../../platform/preferences';
+import type { BackupCopy, MaintenanceStatus } from '../../application/maintenance';
+import {
+  backupKindLabel,
+  copyDate,
+  formatSize,
+  missedDays,
+  pendingBackup,
+  restoreWarning,
+  rotationPlan,
+} from '../../application/maintenance';
+import { maintenancePort, type MaintenancePort } from '../../platform/maintenance';
+import './settings.css';
+
+export interface BackupProps {
+  prefs: Preferences;
+  onChanged: (prefs: Preferences) => void;
+  today?: string;
+  /** The port is injected by the tests; the screen makes its own by default. */
+  port?: MaintenancePort;
+}
+
+function stampOf(day: string): string {
+  return `${day}T${new Date().toTimeString().slice(0, 8).replace(/:/g, '-')}`;
+}
+
+export function Backup({ prefs, onChanged, today, port }: BackupProps) {
+  const current = today ?? new Date().toISOString().slice(0, 10);
+  const activePort = useMemo(() => port ?? maintenancePort(current), [port, current]);
+  const [status, setStatus] = useState<MaintenanceStatus | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<BackupCopy | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [verified, setVerified] = useState<string | null>(null);
+  const catchUpDone = useRef(false);
+
+  const folder = prefs.backup.folder;
+  const keep = prefs.backup.keep;
+
+  // The state of the copies is read when the screen opens and after every
+  // change of the folder or of the depth of the storage.
+  useEffect(() => {
+    let alive = true;
+    void activePort.status(folder, keep, current).then((result) => {
+      if (!alive) return;
+      if (result.ok) setStatus(result.value);
+      else setError(result.error.message);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activePort, current, folder, keep]);
+
+  // A missed copy of the day is made up once: one catch-up copy, not one for
+  // every missed day.
+  useEffect(() => {
+    if (!status || catchUpDone.current) return;
+    const pending = pendingBackup(status.copies, current);
+    if (!pending) return;
+    catchUpDone.current = true;
+    void activePort.run(folder, keep, pending.day, false, stampOf(pending.day)).then((result) => {
+      if (result.ok) {
+        setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
+        setNotice(
+          pending.catchUp
+            ? `Создана догоняющая копия за ${pending.day}: приложение не было открыто в этот день`
+            : `Создана дневная копия за ${pending.day}`,
+        );
+      } else {
+        setError(result.error.message);
+      }
+    });
+  }, [activePort, current, folder, keep, status]);
+
+  const handleKeep = useCallback(
+    (value: number) => {
+      const next = Math.max(1, Math.min(365, Math.round(value) || 1));
+      void savePreferences({ backup: { ...prefs.backup, keep: next } }).then((result) => {
+        if (result.ok) onChanged(result.value);
+      });
+    },
+    [onChanged, prefs.backup],
+  );
+
+  const handleChooseFolder = useCallback(async () => {
+    const result = await activePort.chooseFolder();
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    if (!result.value) {
+      setNotice('Папка не выбрана: настройка не изменилась');
+      return;
+    }
+    const saved = await savePreferences({ backup: { ...prefs.backup, folder: result.value } });
+    if (saved.ok) {
+      onChanged(saved.value);
+      setNotice(`Папка копий: ${result.value}`);
+    }
+  }, [activePort, onChanged, prefs.backup]);
+
+  const handleCreate = useCallback(async () => {
+    setBusy(true);
+    const result = await activePort.run(folder, keep, current, true, stampOf(current));
+    setBusy(false);
+    if (result.ok) {
+      setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
+      setNotice(result.value.message);
+      setError(null);
+    } else {
+      setError(result.error.message);
+    }
+  }, [activePort, current, folder, keep]);
+
+  const handleCreateBeforeUpdate = useCallback(async () => {
+    setBusy(true);
+    const result = await activePort.run(folder, keep, current, true, `${current}-pre-update`);
+    setBusy(false);
+    if (result.ok) {
+      setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
+      setNotice(`Копия перед обновлением создана: ${result.value.message}`);
+      setError(null);
+    } else {
+      setError(result.error.message);
+    }
+  }, [activePort, current, folder, keep]);
+
+  const handleVerify = useCallback(
+    async (copy: BackupCopy) => {
+      const result = await activePort.verify(copy.path);
+      if (!result.ok) {
+        setError(result.error.message);
+        return;
+      }
+      setVerified(result.value.ok ? copy.name : null);
+      setError(result.value.ok ? null : result.value.message);
+      setNotice(result.value.ok ? `Копия ${copy.name} проверена` : null);
+    },
+    [activePort],
+  );
+
+  const handleRestore = useCallback(async () => {
+    if (!selected || !confirmed) return;
+    setBusy(true);
+    const result = await activePort.restore(folder, selected.path);
+    setBusy(false);
+    if (result.ok) {
+      setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
+      setNotice(result.value.message);
+      setError(null);
+      setSelected(null);
+      setConfirmed(false);
+    } else {
+      setError(result.error.message);
+    }
+  }, [activePort, confirmed, folder, selected]);
+
+  const missed = useMemo(() => (status ? missedDays(status.copies, current) : []), [current, status]);
+  const rotation = useMemo(
+    () => (status ? rotationPlan(status.copies, keep) : []),
+    [keep, status],
+  );
+
+  return (
+    <section className="backup-screen" data-testid="backup-screen">
+      <h2 className="toolbar-title">Резервное копирование</h2>
+      {activePort.real ? null : (
+        <p className="muted" data-testid="backup-demo-note">
+          Демонстрационный режим: копии показываются, но на диск не записываются. В настольном
+          приложении копии создаются в выбранной папке.
+        </p>
+      )}
+
+      <div className="backup-block">
+        <h3>Папка копий</h3>
+        <p className="muted" data-testid="backup-folder">
+          {status?.folder ?? folder ?? 'Папка приложения по умолчанию'}
+        </p>
+        <p className="muted">
+          Можно указать локальную папку или сетевую папку (диск, доступный по адресу UNC).
+        </p>
+        <button
+          type="button"
+          className="btn"
+          data-testid="backup-choose-folder"
+          onClick={() => void handleChooseFolder()}
+        >
+          Выбрать папку
+        </button>
+      </div>
+
+      <div className="backup-block">
+        <h3>Расписание</h3>
+        <p className="muted">
+          Копия делается ежедневно при первом запуске приложения. Хранятся{' '}
+          <strong data-testid="backup-keep-value">{keep}</strong> последних успешных дневных копий;
+          ручные копии не удаляются.
+        </p>
+        <label className="backup-field">
+          <span>Глубина хранения дневных копий</span>
+          <input
+            type="number"
+            min={1}
+            max={365}
+            value={keep}
+            data-testid="backup-keep"
+            onChange={(event) => handleKeep(Number(event.target.value))}
+          />
+        </label>
+        {rotation.length > 0 ? (
+          <p className="muted" data-testid="backup-rotation">
+            Будет удалено при следующей копии: {rotation.map((copy) => copy.name).join(', ')}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="backup-block">
+        <h3>Состояние</h3>
+        {missed.length > 0 ? (
+          <p className="backup-warn" data-testid="backup-missed">
+            Пропущено дневных копий: {missed.length}. Будет создана одна догоняющая копия.
+          </p>
+        ) : (
+          <p className="muted" data-testid="backup-uptodate">
+            Дневная копия за текущий день есть, пропусков нет.
+          </p>
+        )}
+        <p className="muted" data-testid="backup-encryption">
+          Копии сделаны средствами приложения и не зашифрованы: файл базы читается без пароля.
+        </p>
+        <button
+          type="button"
+          className="btn"
+          data-testid="backup-create"
+          disabled={busy}
+          onClick={() => void handleCreate()}
+        >
+          Создать копию сейчас
+        </button>
+        <button
+          type="button"
+          className="btn"
+          data-testid="backup-create-update"
+          disabled={busy}
+          onClick={() => void handleCreateBeforeUpdate()}
+        >
+          Создать копию перед обновлением
+        </button>
+        <p className="muted">
+          Копия перед обновлением делается приложением до запуска установщика: после неё
+          обновление может проверить версию и сохранить прежнюю базу.
+        </p>
+      </div>
+
+      {notice ? (
+        <div className="register-notice" role="status" data-testid="backup-notice">
+          {notice}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="trash-error" role="alert" data-testid="backup-error">
+          {error}
+        </div>
+      ) : null}
+
+      <div className="backup-block">
+        <h3>Копии ({status?.copies.length ?? 0})</h3>
+        {status && status.copies.length === 0 ? (
+          <p className="muted" data-testid="backup-empty">
+            Копий пока нет
+          </p>
+        ) : (
+          <ul className="backup-list" data-testid="backup-list">
+            {(status?.copies ?? []).map((copy) => (
+              <li key={copy.name} className="backup-item" data-testid={`backup-copy-${copy.name}`}>
+                <div className="backup-item-main">
+                  <span className="backup-item-title">{copy.name}</span>
+                  <span className="backup-item-meta">
+                    {backupKindLabel(copy.kind)} · {copyDate(copy.name)} · {formatSize(copy.size)}
+                  </span>
+                  {verified === copy.name ? (
+                    <span className="backup-item-verified" data-testid={`backup-verified-${copy.name}`}>
+                      Копия проверена
+                    </span>
+                  ) : null}
+                </div>
+                <div className="backup-item-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid={`backup-verify-${copy.name}`}
+                    onClick={() => void handleVerify(copy)}
+                  >
+                    Проверить
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid={`backup-restore-${copy.name}`}
+                    onClick={() => {
+                      setSelected(copy);
+                      setConfirmed(false);
+                      setVerified(null);
+                    }}
+                  >
+                    Восстановить
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {selected ? (
+        <div className="backup-confirm" data-testid="backup-confirm">
+          <h3>Подтверждение восстановления</h3>
+          <p data-testid="backup-confirm-text">{restoreWarning(selected)}</p>
+          <label className="backup-field">
+            <input
+              type="checkbox"
+              data-testid="backup-confirm-check"
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+            />
+            <span>Я подтверждаю восстановление из копии {selected.name}</span>
+          </label>
+          <div className="backup-item-actions">
+            <button
+              type="button"
+              className="btn"
+              data-testid="backup-restore-confirm"
+              disabled={!confirmed || busy}
+              onClick={() => void handleRestore()}
+            >
+              Восстановить
+            </button>
+            <button
+              type="button"
+              className="btn"
+              data-testid="backup-restore-cancel"
+              onClick={() => {
+                setSelected(null);
+                setConfirmed(false);
+              }}
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

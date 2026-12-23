@@ -1,0 +1,111 @@
+/* The phone screen (T37). */
+.phone-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+}
+.phone-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-header);
+}
+.phone-header h1 { margin: 0; font-size: 18px; }
+.phone-empty { padding: 16px; color: var(--text-muted); }
+.phone-nav {
+  position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
+  background: var(--bg-header); border-top: 1px solid var(--border);
+}
+.phone-nav-item {
+  border: 0; background: transparent; color: var(--text-muted);
+  padding: 12px 4px; font-size: 12px; cursor: pointer;
+}
+.phone-nav-item.is-active { color: var(--accent-strong); font-weight: 600; }
+
+.phone-view-switch { display: flex; gap: 6px; padding: 10px 12px; }
+.phone-view-button {
+  flex: 1; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text-muted); padding: 7px 4px; font-size: 13px;
+}
+.phone-view-button.is-active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.phone-selected { margin: 0; padding: 0 14px 8px; color: var(--text); font-weight: 600; }
+
+.phone-months, .phone-week, .phone-calendar { padding: 0 12px; }
+.phone-months-head, .phone-calendar-head {
+  display: grid; grid-auto-flow: column; gap: 2px; font-size: 11px; color: var(--text-muted);
+}
+.phone-months-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.phone-employee {
+  flex: 0 0 96px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text); font-size: 11px; padding: 5px 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.phone-employee.is-active { border-color: var(--accent-strong); color: var(--accent-strong); }
+.phone-months-track { position: relative; flex: 1; display: flex; height: 34px; }
+.phone-day { flex: 1; border: 0; background: transparent; padding: 0; min-width: 3px; cursor: pointer; }
+.phone-day.is-selected { background: var(--accent-soft); border-radius: 2px; }
+.phone-bar {
+  position: absolute; height: 15px; border: 0; border-radius: 3px; color: #10241a;
+  font-size: 9px; line-height: 15px; overflow: hidden; padding: 0 2px;
+  pointer-events: none; z-index: 1;
+}
+.phone-week-head { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; font-size: 11px; }
+.phone-week-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text-muted); padding: 5px 0; font-size: 11px;
+}
+.phone-week-day.is-selected { border-color: var(--accent-strong); color: var(--accent-strong); }
+.phone-week-row { margin-top: 8px; }
+.phone-week-name { font-size: 12px; color: var(--text); }
+.phone-week-bars {
+  position: relative; margin-top: 3px; background: var(--bg-panel); border-radius: var(--radius-sm);
+  min-height: 22px; height: calc(var(--phone-week-rows, 1) * 20px);
+}
+.phone-week-bar {
+  position: absolute; height: 18px; border: 0; border-radius: 3px; color: #10241a;
+  font-size: 9px; line-height: 18px; overflow: hidden; padding: 0 2px; cursor: pointer;
+}
+.phone-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 4px; }
+.phone-calendar-day {
+  position: relative; aspect-ratio: 1 / 1; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--bg-panel); color: var(--text-muted); font-size: 11px;
+}
+.phone-calendar-day.has-work { background: var(--accent-soft); color: var(--text); }
+.phone-calendar-day.is-selected { border-color: var(--accent-strong); color: var(--accent-strong); font-weight: 700; }
+.phone-calendar-count { position: absolute; right: 2px; bottom: 1px; font-size: 9px; }
+
+.phone-task-list { padding: 10px 14px; }
+.phone-task-list h3 { margin: 0 0 6px; font-size: 14px; }
+.phone-task-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.phone-task-link {
+  border: 0; background: transparent; color: var(--accent-strong); padding: 0; font-size: 13px; text-align: left;
+}
+.phone-tasks, .phone-team, .phone-analytics, .phone-more { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.phone-search {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text); padding: 8px 10px; width: 100%;
+}
+.phone-task-rows, .phone-team-list, .phone-dailies, .phone-vacations, .phone-reader-history, .phone-reader-notes {
+  list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px;
+}
+.phone-task-rows li, .phone-team-list li, .phone-dailies li, .phone-vacations li {
+  display: flex; flex-direction: column; gap: 2px;
+  border-bottom: 1px solid var(--border); padding-bottom: 6px; font-size: 13px;
+}
+.phone-team-note { color: var(--text-muted); font-size: 12px; }
+.phone-task-reader { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.phone-reader-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.phone-reader-head h3 { margin: 0; font-size: 16px; }
+.phone-reader-facts { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; font-size: 13px; }
+.phone-reader-facts dt { color: var(--text-muted); }
+.phone-reader-facts dd { margin: 0; }
+.phone-reader-history li, .phone-reader-notes li { font-size: 13px; }
+.phone-theme { display: flex; gap: 6px; }
+.phone-theme-button {
+  flex: 1; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text-muted); padding: 8px 4px; font-size: 12px;
+}
+.phone-theme-button.is-active { background: var(--accent-soft); color: var(--accent-strong); }
+.phone-sync { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
