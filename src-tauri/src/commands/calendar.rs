@@ -83,7 +83,7 @@ pub fn validate_calendar_json(text: &str, year: i64, region: &str) -> Result<Cal
                 shortened += 1;
             }
             if day.get("isWorking").and_then(|s| s.as_bool()).unwrap_or(false)
-                && day.get("isDayOff").and_then(|s| s.as_bool()).unwrap_or(false) == false
+                && !day.get("isDayOff").and_then(|s| s.as_bool()).unwrap_or(false)
             {
                 // Working Saturdays are counted by weekday in the summary below.
             }

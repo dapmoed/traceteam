@@ -770,7 +770,7 @@ fn route(state: &SyncState, request: &HttpRequest) -> (u16, Vec<u8>) {
                 Ok(v) => v,
                 Err(_) => {
                     let err = SyncError::new("INVALID_REQUEST", "Некорректный запрос сопряжения");
-                    state.push_log(format!("http route=/v1/pair status=400"));
+                    state.push_log("http route=/v1/pair status=400".to_string());
                     return (400, error_body(&err));
                 }
             };

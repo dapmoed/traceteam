@@ -60,7 +60,8 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
+          toolchain: 1.98.0
+          components: clippy
       - name: Установка зависимостей
         run: npm ci
       - name: Сборка фронтенда

@@ -178,7 +178,9 @@ fn map_db_error(e: rusqlite::Error) -> AppErrorDto {
     }
 }
 
-fn existing_cycle(conn: &Connection, id: &str) -> Result<Option<(Option<String>, Option<String>, Option<String>, String)>, AppErrorDto> {
+type ExistingCycle = (Option<String>, Option<String>, Option<String>, String);
+
+fn existing_cycle(conn: &Connection, id: &str) -> Result<Option<ExistingCycle>, AppErrorDto> {
     conn.query_row(
         "SELECT employee_id, closed_on, frozen_allocation_json,
                 COALESCE((SELECT json_group_array(json_object('id', id, 'start', start, 'end', end, 'workDays', work_days, 'gapBefore', gap_before))

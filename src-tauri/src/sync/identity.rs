@@ -17,6 +17,8 @@ use crate::sync::SyncError;
 
 pub const SERVER_NAME: &str = "traceteam.local";
 
+// Keep the existing ring provider until the TLS provider migration is planned.
+#[allow(deprecated)]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

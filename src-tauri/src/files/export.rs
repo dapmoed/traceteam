@@ -111,7 +111,7 @@ fn write_xlsx(path: &Path, sheets: &[ExportSheetDto]) -> Result<(), AppErrorDto>
                         if let Some(value) = number.as_f64() {
                             let _ = worksheet.write_number(line, column, value);
                         } else {
-                            let _ = worksheet.write_string(line, column, &number.to_string());
+                            let _ = worksheet.write_string(line, column, number.to_string());
                         }
                     }
                     Some(serde_json::Value::String(text)) => {

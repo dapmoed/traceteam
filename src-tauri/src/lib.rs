@@ -26,7 +26,7 @@ pub fn run() {
             let mut conn = db::open_connection(&db_path)?;
             let options = db::migrate::MigrateOptions::new(&util::today_iso());
             db::migrate::migrate_connection(&mut conn, Some(&db_path), &options)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                .map_err(std::io::Error::other)?;
             app.manage(AppState { db: std::sync::Arc::new(Mutex::new(Some(conn))), db_path });
             let phone_state = PhoneState {
                 copy_path: commands::phone::copy_path(&data_dir),

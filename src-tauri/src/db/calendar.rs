@@ -25,7 +25,7 @@ pub fn validate_calendar_day(day: &str, kind: &str, minutes: i64) -> Result<(), 
         return Err(err("VALIDATION_ERROR", "Некорректная дата календаря"));
     }
     validate_day_kind(kind)?;
-    if minutes < 0 || minutes > 24 * 60 {
+    if !(0..=24 * 60).contains(&minutes) {
         return Err(err("VALIDATION_ERROR", "Некорректная длительность рабочего дня"));
     }
     Ok(())
