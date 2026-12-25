@@ -8,6 +8,7 @@ export interface AnalystStageProps {
   discussed: string[];
   onToggleDiscussed: (taskId: string) => void;
   onOpenTask: (taskId: string) => void;
+  locked?: boolean;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -23,6 +24,7 @@ export function AnalystStage({
   discussed,
   onToggleDiscussed,
   onOpenTask,
+  locked = false,
 }: AnalystStageProps) {
   return (
     <div className="daily-blocks" data-testid="daily-analyst-stage">
@@ -40,6 +42,7 @@ export function AnalystStage({
                 <button
                   type="button"
                   className="btn btn-ghost daily-title-button"
+                  disabled={locked}
                   onClick={() => onOpenTask(parent.taskId)}
                 >
                   {parent.jiraKey ? `${parent.jiraKey} ` : ''}
@@ -56,6 +59,7 @@ export function AnalystStage({
                   className={`btn daily-discuss${block.discussed.has(parent.taskId) ? ' is-done' : ''}`}
                   aria-pressed={block.discussed.has(parent.taskId)}
                   data-testid={`daily-discuss-${parent.jiraKey ?? parent.taskId}`}
+                  disabled={locked}
                   onClick={() => onToggleDiscussed(parent.taskId)}
                 >
                   Обсудили
@@ -74,7 +78,7 @@ export function AnalystStage({
                   {parent.children.map((child) => (
                     <tr key={child.taskId} data-testid={`daily-child-${child.jiraKey ?? child.taskId}`}>
                       <td>
-                        <button type="button" className="btn btn-ghost daily-title-button" onClick={() => onOpenTask(child.taskId)}>
+                        <button type="button" className="btn btn-ghost daily-title-button" disabled={locked} onClick={() => onOpenTask(child.taskId)}>
                           {child.jiraKey ? `${child.jiraKey} ` : ''}
                           {child.title}
                         </button>
@@ -96,7 +100,7 @@ export function AnalystStage({
               <ul className="daily-list">
                 {block.standalone.map((task) => (
                   <li key={task.taskId} data-testid={`daily-standalone-item-${task.jiraKey ?? task.taskId}`}>
-                    <button type="button" className="btn btn-ghost daily-title-button" onClick={() => onOpenTask(task.taskId)}>
+                    <button type="button" className="btn btn-ghost daily-title-button" disabled={locked} onClick={() => onOpenTask(task.taskId)}>
                       {task.jiraKey ? `${task.jiraKey} ` : ''}
                       {task.title}
                     </button>
@@ -109,6 +113,7 @@ export function AnalystStage({
                       className={`btn daily-discuss${discussed.includes(task.taskId) ? ' is-done' : ''}`}
                       aria-pressed={discussed.includes(task.taskId)}
                       data-testid={`daily-discuss-${task.jiraKey ?? task.taskId}`}
+                      disabled={locked}
                       onClick={() => onToggleDiscussed(task.taskId)}
                     >
                       Обсудили

@@ -258,7 +258,7 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
         <input
           className="register-search"
           type="search"
-          placeholder="Поиск по ключу, названию или описанию"
+          placeholder="Поиск по ключу или названию"
           aria-label="Поиск задач"
           data-testid="register-search"
           value={prefs.search}

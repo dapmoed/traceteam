@@ -3,7 +3,9 @@
  * temporary SQLite database with foreign keys enabled. The helper process
  * `review_workspace` is a review/test example, not an application command.
  */
+import { createElement, useEffect, useState } from 'react';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -14,8 +16,9 @@ import { analyticsView } from '../../src/application/analytics';
 import { reportFilter } from '../../src/domain/reportFilter';
 import { parseWorkspace, type ApplyChangesResult, type ChangeSet } from '../../src/application/contracts';
 import { err, ok, type Result } from '../../src/application/contracts';
-import type { WorkspaceAdapter } from '../../src/application/store';
+import { WorkspaceStore, type WorkspaceAdapter } from '../../src/application/store';
 import type { Workspace } from '../../src/domain/model';
+import { EmployeeForm } from '../../src/features/team/EmployeeForm';
 
 const root = resolve(import.meta.dirname, '../..');
 const exe = join(
@@ -105,6 +108,22 @@ class ReviewProcess implements WorkspaceAdapter {
   }
 }
 
+function EmployeeFormHarness({
+  store,
+  onDone,
+}: {
+  store: WorkspaceStore;
+  onDone: () => void;
+}) {
+  const [ws, setWs] = useState(store.getWorkspace());
+  useEffect(() => store.subscribe(setWs), [store]);
+  return createElement(EmployeeForm, {
+    ws,
+    dispatch: (command, options) => store.dispatch(command, options),
+    onDone,
+  });
+}
+
 let tempDir = '';
 let helper: ReviewProcess | null = null;
 
@@ -143,6 +162,195 @@ describe('A0 сквозная цепочка TypeScript → SQLite с внешн
       expect(view.load.availableMin).toBe(8880);
       expect(view.load.percent).toBe(22);
       expect(view.load.availableDays).toBe(19);
+    },
+    120_000,
+  );
+
+  it(
+    'R07 повтор того же ID после потери ответа и после сбоя чтения создаёт один объект в SQLite',
+    async () => {
+      const proc = helper!;
+      const read0 = await proc.readWorkspace();
+      expect(read0.ok).toBe(true);
+      if (!read0.ok) return;
+      const initial = read0.value;
+      const roleId = initial.roles[2].id;
+
+      // Lost response after commit: the retry repeats the identical ChangeSet and ID.
+      let loseNext = true;
+      const lostAttempts: ChangeSet[] = [];
+      const lostAdapter: WorkspaceAdapter = {
+        readWorkspace: () => proc.readWorkspace(),
+        async applyChanges(input) {
+          lostAttempts.push(input);
+          const res = await proc.applyChanges(input);
+          if (loseNext) {
+            loseNext = false;
+            if (res.ok) return err({ code: 'TIMEOUT', message: 'Ответ не получен', retryable: true });
+          }
+          return res;
+        },
+      };
+      const store = new WorkspaceStore(lostAdapter, initial);
+      const lostId = 'a0-r07-lost-response';
+      const command = { type: 'createEmployee' as const, fullName: 'A0 Потерянный Ответ', roleId, color: '#66C58B' };
+      const first = await store.dispatch(command, { context: { operationId: lostId } });
+      expect(first.ok).toBe(false);
+      const retry = await store.dispatch(command, { context: { operationId: lostId } });
+      expect(retry.ok).toBe(true);
+      expect(lostAttempts).toHaveLength(2);
+      expect(lostAttempts[1].operationId).toBe(lostAttempts[0].operationId);
+      expect(lostAttempts[1]).toBe(lostAttempts[0]);
+
+      // Confirmed write with failed read: the retry reads only, no second write.
+      const readAfterLost = await proc.readWorkspace();
+      expect(readAfterLost.ok).toBe(true);
+      if (!readAfterLost.ok) return;
+      const beforeReadFail = readAfterLost.value;
+      let failRead = true;
+      const readAttempts: ChangeSet[] = [];
+      const readAdapter: WorkspaceAdapter = {
+        async readWorkspace() {
+          if (failRead) {
+            failRead = false;
+            return err({ code: 'READ_FAILED', message: 'Не удалось прочитать данные', retryable: true });
+          }
+          return proc.readWorkspace();
+        },
+        applyChanges(input) {
+          readAttempts.push(input);
+          return proc.applyChanges(input);
+        },
+      };
+      const store2 = new WorkspaceStore(readAdapter, beforeReadFail);
+      const readId = 'a0-r07-read-failed';
+      const readCommand = { type: 'createEmployee' as const, fullName: 'A0 Сбой Чтения', roleId, color: '#66C58B' };
+      const firstRead = await store2.dispatch(readCommand, { context: { operationId: readId } });
+      expect(firstRead.ok).toBe(false);
+      if (!firstRead.ok) expect(firstRead.error.code).toBe('RELOAD_FAILED');
+      const retryRead = await store2.dispatch(readCommand, { context: { operationId: readId } });
+      expect(retryRead.ok).toBe(true);
+      expect(readAttempts).toHaveLength(1);
+
+      const final = await proc.readWorkspace();
+      expect(final.ok).toBe(true);
+      if (!final.ok) return;
+      const ws = final.value;
+      expect(ws.employees.filter((e) => e.fullName === 'A0 Потерянный Ответ')).toHaveLength(1);
+      expect(ws.events.filter((e) => e.operationId === lostId && e.entityKind === 'employee' && e.type === 'created')).toHaveLength(1);
+      expect(ws.employees.filter((e) => e.fullName === 'A0 Сбой Чтения')).toHaveLength(1);
+      expect(ws.events.filter((e) => e.operationId === readId && e.entityKind === 'employee' && e.type === 'created')).toHaveLength(1);
+      expect(ws.rev).toBe(beforeReadFail.rev + 1);
+    },
+    120_000,
+  );
+
+  it(
+    'R08 updateEmployee в SQLite: одна ревизия и история всех полей',
+    async () => {
+      const proc = helper!;
+      const read0 = await proc.readWorkspace();
+      expect(read0.ok).toBe(true);
+      if (!read0.ok) return;
+      const initial = read0.value;
+      const emp = initial.employees.find((e) => !e.archivedAt)!;
+      const otherRole = initial.roles.find((r) => r.id !== emp.roleId)!;
+      const adapter: WorkspaceAdapter = {
+        readWorkspace: () => proc.readWorkspace(),
+        applyChanges: (input) => proc.applyChanges(input),
+      };
+      const store = new WorkspaceStore(adapter, initial);
+      const result = await store.dispatch({
+        type: 'updateEmployee',
+        id: emp.id,
+        fullName: `${emp.fullName} SQLite`,
+        roleId: otherRole.id,
+        color: '#A78BFA',
+      });
+      expect(result.ok).toBe(true);
+      const read1 = await proc.readWorkspace();
+      expect(read1.ok).toBe(true);
+      if (!read1.ok) return;
+      const ws = read1.value;
+      expect(ws.rev).toBe(initial.rev + 1);
+      expect(ws.events).toHaveLength(initial.events.length + 1);
+      const updated = ws.employees.find((e) => e.id === emp.id)!;
+      expect(updated.fullName).toBe(`${emp.fullName} SQLite`);
+      expect(updated.roleId).toBe(otherRole.id);
+      expect(updated.color.toLowerCase()).toBe('#a78bfa');
+      const ev = ws.events.at(-1)!;
+      expect(ev.entityKind).toBe('employee');
+      expect(ev.entityId).toBe(emp.id);
+      expect(ev.type).toBe('updated');
+      expect(ev.before).toMatchObject({ fullName: emp.fullName, roleId: emp.roleId, color: emp.color });
+      expect(ev.after).toMatchObject({ fullName: `${emp.fullName} SQLite`, roleId: otherRole.id, color: '#A78BFA' });
+    },
+    120_000,
+  );
+
+  it(
+    'R29 повтор кнопки формы создания сотрудника на реальной SQLite создаёт один объект',
+    async () => {
+      const proc = helper!;
+      const read0 = await proc.readWorkspace();
+      expect(read0.ok).toBe(true);
+      if (!read0.ok) return;
+      const initial = read0.value;
+      const attempts: ChangeSet[] = [];
+      let loseNext = true;
+      const adapter: WorkspaceAdapter = {
+        readWorkspace: () => proc.readWorkspace(),
+        async applyChanges(input) {
+          attempts.push(input);
+          const res = await proc.applyChanges(input);
+          if (loseNext) {
+            loseNext = false;
+            if (res.ok) {
+              return err({ code: 'TIMEOUT', message: 'Ответ не получен', retryable: true });
+            }
+          }
+          return res;
+        },
+      };
+      const store = new WorkspaceStore(adapter, initial);
+      let done = 0;
+      render(
+        createElement(EmployeeFormHarness, {
+          store,
+          onDone: () => {
+            done += 1;
+          },
+        }),
+      );
+      fireEvent.change(screen.getByTestId('employee-name'), {
+        target: { value: 'A0 Повтор Кнопки' },
+      });
+      fireEvent.click(screen.getByTestId('employee-submit'));
+      await waitFor(() =>
+        expect(screen.getByTestId('employee-error')).toHaveTextContent('Ответ не получен'),
+      );
+      await waitFor(() => expect(screen.getByTestId('employee-submit')).not.toBeDisabled());
+      // The first click committed to SQLite, the response was lost; the same
+      // form button repeats the original operation ID and the same ChangeSet.
+      fireEvent.click(screen.getByTestId('employee-submit'));
+      await waitFor(() => expect(done).toBe(1));
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1].operationId).toBe(attempts[0].operationId);
+      expect(attempts[1]).toBe(attempts[0]);
+      expect(screen.queryByTestId('employee-error')).toBeNull();
+
+      const final = await proc.readWorkspace();
+      expect(final.ok).toBe(true);
+      if (!final.ok) return;
+      const ws = final.value;
+      const created = ws.employees.filter((e) => e.fullName === 'A0 Повтор Кнопки');
+      expect(created).toHaveLength(1);
+      const createdEvents = ws.events.filter(
+        (e) => e.entityKind === 'employee' && e.type === 'created' && e.entityId === created[0].id,
+      );
+      expect(createdEvents).toHaveLength(1);
+      expect(createdEvents[0].operationId).toBe(attempts[0].operationId);
+      expect(ws.rev).toBe(initial.rev + 1);
     },
     120_000,
   );

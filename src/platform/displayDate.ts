@@ -32,6 +32,41 @@ export function formatDisplayTimestamp(value: string): string {
   return match ? `${formatDisplayDate(match[1])} ${match[2]}` : value;
 }
 
+/**
+ * Formats an instant (ISO timestamp) as the local date of the device and the
+ * local clock time, without changing the stored value (R22). The date part
+ * follows the user preference; the time is converted to the given time zone
+ * or to the time zone of the device.
+ */
+export function formatDisplayMoment(value: string, timeZone?: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('ru-RU', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+  } catch {
+    return formatDisplayTimestamp(value);
+  }
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+  const hour = get('hour');
+  const minute = get('minute');
+  if (!year || !month || !day || !hour || !minute) return value;
+  const localDay = `${year}-${month}-${day}`;
+  return `${formatDisplayDate(localDay)} ${hour}:${minute}`;
+}
+
 export function formatLocalDate(date: Date): string {
   return formatDisplayDate(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
 }

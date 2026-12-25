@@ -232,6 +232,8 @@ export interface Meeting {
   cursorId: ID | null;
   notes: string | null;
   finalSnapshotJson: string | null;
+  /** Local calendar day fixed at the meeting start (R10); absent in old drafts. */
+  date?: DateOnly | null;
 }
 
 export interface AgendaItem {

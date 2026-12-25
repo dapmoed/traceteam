@@ -2,7 +2,7 @@
 use rusqlite::Connection;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
-use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
+use traceteam_lib::db::migrate::{apply_single_migration_for_tests, migrate_connection, MigrateOptions};
 use traceteam_lib::db::transaction::{apply_changes, ApplyChangesInput, WriteDto};
 use traceteam_lib::db::{open_connection, workspace::read_workspace};
 
@@ -308,4 +308,127 @@ fn t28_private_notes_are_not_part_of_the_meeting_record() {
     // The private note is not a part of the meeting.
     let meeting = ws.meetings.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-1"));
     assert!(meeting.is_none());
+}
+
+fn meeting_columns(conn: &Connection) -> Vec<String> {
+    conn.prepare("PRAGMA table_info(meetings)")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+#[test]
+fn r10_meeting_day_is_stored_and_old_rows_stay_readable() {
+    let (mut conn, _path) = fresh("meeting-day");
+    let columns = meeting_columns(&conn);
+    assert!(
+        columns.iter().any(|column| column == "meeting_day"),
+        "the meetings table must keep the local day of the meeting"
+    );
+    let gen = read_workspace(&conn).unwrap().generation_id;
+
+    let write = WriteDto {
+        entity: "meeting".into(),
+        op: "upsert".into(),
+        id: "meeting-day".into(),
+        data: Some(json!({
+            "startedAt": "2026-12-09T18:59:00Z",
+            "endedAt": null,
+            "previousEnd": null,
+            "stage": 1,
+            "cursorId": null,
+            "notes": "",
+            "finalSnapshotJson": null,
+            "date": "2026-12-09",
+        })),
+    };
+    apply_changes(&mut conn, &input("op-meeting-day", 0, &gen, vec![write])).unwrap();
+    let ws = read_workspace(&conn).unwrap();
+    let meeting = ws
+        .meetings
+        .iter()
+        .find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-day"))
+        .unwrap();
+    assert_eq!(meeting.get("date").and_then(|v| v.as_str()), Some("2026-12-09"));
+    assert_eq!(
+        meeting.get("startedAt").and_then(|v| v.as_str()),
+        Some("2026-12-09T18:59:00Z")
+    );
+
+    // A row created before the new field has NULL there and is still readable.
+    conn.execute(
+        "INSERT INTO meetings(id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json)
+         VALUES ('meeting-legacy', '2026-12-08T12:00:00Z', NULL, NULL, 1, NULL, '', NULL)",
+        [],
+    )
+    .unwrap();
+    let legacy = read_workspace(&conn).unwrap();
+    let old = legacy
+        .meetings
+        .iter()
+        .find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-legacy"))
+        .unwrap();
+    assert!(old.get("date").map(|value| value.is_null()).unwrap_or(true));
+    assert_eq!(
+        old.get("startedAt").and_then(|v| v.as_str()),
+        Some("2026-12-08T12:00:00Z")
+    );
+}
+
+#[test]
+fn r10_migration_from_v4_adds_meeting_day_and_keeps_old_rows() {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "traceteam-meeting-v4-{}-{}",
+        std::process::id(),
+        n
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("workspace.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for version in 1..=4 {
+            apply_single_migration_for_tests(&conn, version).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO meta(id, schema_version, dataset_id, generation_id, rev, as_of_day)
+             VALUES (1, 4, 'ds-old', 'gen-old', 0, '2026-12-08')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO workspace_settings(id, jira_base_url, trash_retention_days, standard_workday_minutes, hide_children_of_discussed)
+             VALUES (1, '', 30, 480, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO meetings(id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json)
+             VALUES ('meeting-legacy', '2026-12-08T12:00:00Z', NULL, NULL, 1, NULL, '', NULL)",
+            [],
+        )
+        .unwrap();
+    }
+    let mut conn = open_connection(&path).unwrap();
+    let report = migrate_connection(&mut conn, Some(&path), &MigrateOptions::new("2026-12-10")).unwrap();
+    assert_eq!(report.from_version, 4);
+    assert!(report.to_version >= 5);
+    assert!(meeting_columns(&conn).iter().any(|column| column == "meeting_day"));
+
+    let ws = read_workspace(&conn).unwrap();
+    let legacy = ws
+        .meetings
+        .iter()
+        .find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-legacy"))
+        .unwrap();
+    assert_eq!(
+        legacy.get("startedAt").and_then(|v| v.as_str()),
+        Some("2026-12-08T12:00:00Z")
+    );
+    assert!(legacy.get("date").map(|value| value.is_null()).unwrap_or(true));
+    let _ = std::fs::remove_dir_all(&dir);
 }

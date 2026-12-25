@@ -62,6 +62,11 @@ pub struct SyncStatusDto {
     pub rev: i64,
     /// The moment of the last confirmed exchange with a paired device.
     pub last_success_at: Option<u64>,
+    /// The moment of the last authenticated data request of a paired device.
+    /// It is separate from the confirmed delivery (R14).
+    pub last_request_at: Option<u64>,
+    /// The revision that a paired device confirmed after the publication.
+    pub confirmed_rev: Option<i64>,
     /// The moment of the last publication of the snapshot.
     pub snapshot_at: Option<u64>,
     /// Whether the search of the computers in the network is available.
@@ -313,6 +318,8 @@ pub fn sync_status(sync: State<SyncAppState>) -> Result<SyncStatusDto, SyncError
         .and_then(|state| state.last_success_at())
         .or(stored_last);
     let snapshot_at = runtime.as_ref().map(|state| state.snapshot_at());
+    let last_request_at = runtime.as_ref().and_then(|state| state.last_request_at());
+    let confirmed_rev = runtime.as_ref().and_then(|state| state.confirmed_rev());
     // The search is reported as available only while the announcement of the
     // service is active (review #43).
     let discovery_available = sync.discovery.is_active();
@@ -331,6 +338,8 @@ pub fn sync_status(sync: State<SyncAppState>) -> Result<SyncStatusDto, SyncError
                 devices: state.devices().len(),
                 rev: state.rev(),
                 last_success_at: last,
+                last_request_at,
+                confirmed_rev,
                 snapshot_at,
                 discovery_available,
             }
@@ -344,6 +353,8 @@ pub fn sync_status(sync: State<SyncAppState>) -> Result<SyncStatusDto, SyncError
             devices: 0,
             rev: 0,
             last_success_at: last,
+            last_request_at,
+            confirmed_rev,
             snapshot_at: None,
             discovery_available,
         },
@@ -400,7 +411,7 @@ pub async fn sync_discover() -> Result<Vec<DiscoveredServiceDto>, SyncError> {
 /// of the phone, so the next run without the network keeps the reading and
 /// the next refresh receives the following revision (review #06).
 #[tauri::command]
-pub fn pair_device(
+pub async fn pair_device(
     qr: String,
     expected_server_id: Option<String>,
     state: tauri::State<'_, crate::commands::phone::PhoneState>,
@@ -410,13 +421,17 @@ pub fn pair_device(
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    let store = crate::sync::identity::system_secret_store();
-    crate::sync::phone_client::pair_and_save(
-        store.as_ref(),
-        &app_data_dir,
-        &qr,
-        expected_server_id.as_deref(),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = crate::sync::identity::system_secret_store();
+        crate::sync::phone_client::pair_and_save(
+            store.as_ref(),
+            &app_data_dir,
+            &qr,
+            expected_server_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|_| SyncError::new("PAIRING_FAILED", "Не удалось завершить сопряжение"))?
 }
 
 /// The state of the service for the screen: the fields that are not in the
@@ -442,6 +457,8 @@ pub fn status_of(state: Option<Arc<SyncState>>, last_success: Option<u64>) -> Se
         devices: state.devices().len(),
         rev: state.rev(),
         last_success_at: last_success,
+        last_request_at: state.last_request_at(),
+        confirmed_rev: state.confirmed_rev(),
         active_clients: 0,
     }
 }

@@ -2,7 +2,7 @@
 import type { Context, DateOnly, ID, Instant, Workspace } from '../domain/model';
 import { formatRu } from '../domain/model';
 import { buildAgenda } from '../domain/agenda';
-import { employeeGroups, refreshMeetingAgenda, type Meeting } from './meeting';
+import { employeeGroups, meetingDateOf, refreshMeetingAgenda, type Meeting } from './meeting';
 
 export interface SnapshotTask {
   taskId: ID;
@@ -84,6 +84,8 @@ export interface FinalizeInput {
   startedAt?: Instant;
   /** End of the previous meeting: the boundary of the closed works (review #17). */
   previousEnd?: Instant | null;
+  /** Local calendar day fixed at the meeting start (R10). */
+  date?: DateOnly;
 }
 
 function statusLabel(status: string): string {
@@ -106,8 +108,10 @@ export function finalizeMeeting(
   ctx: Context,
   input: FinalizeInput = {},
 ): MeetingSnapshot {
-  const date = ctx.today;
   const stored = ws.meetings.find((m) => m.id === id);
+  const date = stored
+    ? meetingDateOf(stored, input.date ?? ctx.today)
+    : (input.date ?? ctx.today);
   const previousEnd = input.previousEnd !== undefined ? input.previousEnd : (stored?.previousEnd ?? null);
   const discussed = new Set(input.discussed ?? []);
   const base: Meeting = {

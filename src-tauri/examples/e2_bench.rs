@@ -5,6 +5,7 @@
 //!
 //! Usage: e2_bench <workspace-json> <task-id> <edits:100>
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -233,8 +234,72 @@ fn summary(mut ms: Vec<f64>) -> Value {
     })
 }
 
+static SQL_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+fn sql_trace(_sql: &str) {
+    SQL_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
 fn elapsed_ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Сверяет циклы и их периоды из read_workspace с прежним построчным чтением
+/// periods WHERE cycle_id = ?1: тот же состав и порядок.
+fn verify_cycles(conn: &rusqlite::Connection) -> Result<(usize, usize, bool), String> {
+    let ws = read_workspace(conn).map_err(|e| e.message)?;
+    let mut stmt = conn
+        .prepare("SELECT id, task_id, sequence, employee_id, estimate_min, requested_days, opened_on, closed_on, frozen_allocation_json FROM cycles ORDER BY task_id, sequence")
+        .map_err(|e| format!("line {}: {e}", line!()))?;
+    let rows: Vec<(String, String, i64, Option<String>, Option<i64>, Option<i64>, String, Option<String>, Option<String>)> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
+            ))
+        })
+        .map_err(|e| format!("line {}: {e}", line!()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("line {}: {e}", line!()))?;
+    let mut period_stmt = conn
+        .prepare("SELECT id, start, end, work_days, gap_before FROM periods WHERE cycle_id = ?1 ORDER BY start, end, id")
+        .map_err(|e| format!("line {}: {e}", line!()))?;
+    let mut expected = Vec::new();
+    let mut periods_count = 0usize;
+    for (id, task_id, sequence, employee_id, estimate_min, requested_days, opened_on, closed_on, frozen_text) in rows {
+        let periods: Vec<Value> = period_stmt
+            .query_map(rusqlite::params![id], |p| {
+                Ok(json!({
+                    "id": p.get::<_, String>(0)?,
+                    "start": p.get::<_, String>(1)?,
+                    "end": p.get::<_, String>(2)?,
+                    "workDays": p.get::<_, i64>(3)?,
+                    "gapBefore": p.get::<_, i64>(4)?,
+                }))
+            })
+            .map_err(|e| format!("line {}: {e}", line!()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("line {}: {e}", line!()))?;
+        periods_count += periods.len();
+        let frozen_allocation = match frozen_text {
+            Some(t) => serde_json::from_str::<Vec<Value>>(&t).ok(),
+            None => None,
+        };
+        expected.push(json!({
+            "id": id,
+            "taskId": task_id,
+            "sequence": sequence,
+            "employeeId": employee_id,
+            "estimateMin": estimate_min,
+            "requestedDays": requested_days,
+            "periods": periods,
+            "openedOn": opened_on,
+            "closedOn": closed_on,
+            "frozenAllocation": frozen_allocation,
+        }));
+    }
+    let actual: Vec<Value> = serde_json::to_value(&ws.cycles).map_err(|e| e.to_string())?.as_array().cloned().unwrap_or_default();
+    let cycles_count = actual.len();
+    Ok((cycles_count, periods_count, actual == expected))
 }
 
 fn run_variant(ws_path: &Path, task_id: &str, edits: usize) -> Result<Value, String> {
@@ -258,6 +323,8 @@ fn run_variant(ws_path: &Path, task_id: &str, edits: usize) -> Result<Value, Str
     migrate_connection(&mut conn, Some(&db_path), &MigrateOptions::new("2026-12-09"))
         .map_err(|e| format!("migrate: {e}"))?;
     insert_json_workspace(&mut conn, &ws_json).map_err(|e| format!("seed: {e}"))?;
+
+    let (cycles_checked, periods_checked, cycles_match) = verify_cycles(&conn)?;
 
     let task = ws_json["tasks"]
         .as_array()
@@ -284,6 +351,14 @@ fn run_variant(ws_path: &Path, task_id: &str, edits: usize) -> Result<Value, Str
     let workspace_dto_bytes = serde_json::to_string(&dto).map(|x| x.len()).unwrap_or(0);
     let workspace_json_bytes = text.len();
 
+    // Число SQL-запросов одного полного чтения (трассировка включается только
+    // на время подсчёта, чтобы не влиять на замеры времени).
+    conn.trace(Some(sql_trace));
+    SQL_COUNT.store(0, Ordering::Relaxed);
+    let _ = read_workspace(&conn).map_err(|e| e.message)?;
+    let read_sql = SQL_COUNT.load(Ordering::Relaxed);
+    conn.trace(None);
+
     // 100 edits as the store does them: apply then full read.
     let mut apply_ms = Vec::with_capacity(edits);
     let mut total_ms = Vec::with_capacity(edits);
@@ -303,6 +378,21 @@ fn run_variant(ws_path: &Path, task_id: &str, edits: usize) -> Result<Value, Str
         let _ = ws;
         total_ms.push(elapsed_ms(start) + apply_ms[apply_ms.len() - 1]);
     }
+
+    // Число SQL-запросов одной правки и последующего чтения. Дополнительная
+    // правка выполняется после основных замеров, чтобы не влиять на них.
+    conn.trace(Some(sql_trace));
+    SQL_COUNT.store(0, Ordering::Relaxed);
+    let extra_set: ApplyChangesInput =
+        serde_json::from_value(change_set(&gen_id, rev, edits * 3, &task, "Заголовок подсчёта"))
+            .map_err(|e| format!("line {}: {e}", line!()))?;
+    let extra_res = apply_changes(&mut conn, &extra_set).map_err(|e| format!("apply: {}", e.message))?;
+    let apply_sql = SQL_COUNT.load(Ordering::Relaxed);
+    rev = extra_res.rev;
+    SQL_COUNT.store(0, Ordering::Relaxed);
+    let _ = read_workspace(&conn).map_err(|e| e.message)?;
+    let edit_read_sql = SQL_COUNT.load(Ordering::Relaxed);
+    conn.trace(None);
 
     // Backup duration and 50 edits while a backup holds the shared connection
     // (the same mutex discipline as the desktop commands).
@@ -345,6 +435,12 @@ fn run_variant(ws_path: &Path, task_id: &str, edits: usize) -> Result<Value, Str
         "workspaceJsonBytes": workspace_json_bytes,
         "workspaceDtoBytes": workspace_dto_bytes,
         "applyResultBytes": apply_result_bytes,
+        "readSql": read_sql,
+        "applySql": apply_sql,
+        "editReadSql": edit_read_sql,
+        "cyclesChecked": cycles_checked,
+        "periodsChecked": periods_checked,
+        "cyclesMatch": cycles_match,
         "readMs": summary(read_ms),
         "applyMs": summary(apply_ms),
         "editToConfirmMs": summary(total_ms),

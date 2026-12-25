@@ -753,11 +753,12 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
                 }
             }
             conn.execute(
-                "INSERT INTO meetings(id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO meetings(id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json, meeting_day)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, ended_at = excluded.ended_at,
                    previous_end = excluded.previous_end, stage = excluded.stage, cursor_id = excluded.cursor_id,
-                   notes = excluded.notes, final_snapshot_json = excluded.final_snapshot_json",
+                   notes = excluded.notes, final_snapshot_json = excluded.final_snapshot_json,
+                   meeting_day = COALESCE(excluded.meeting_day, meetings.meeting_day)",
                 params![
                     w.id,
                     req_str(d, "startedAt")?,
@@ -767,6 +768,7 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
                     opt_str(d, "cursorId"),
                     opt_str(d, "notes"),
                     snapshot,
+                    opt_str(d, "date"),
                 ],
             )
             .map_err(map_db_error)?;

@@ -13,6 +13,7 @@ import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { analyticsView, hours } from '../../application/analytics';
 import { percentText } from '../../domain/capacityReport';
 import { reportFilter, type ReportFilter } from '../../domain/reportFilter';
+import { isValidDateOnly, periodLabel, previousPeriod, startOfWeek } from './period';
 import { Filters } from './Filters';
 import { Totals, WorkTypes } from './Totals';
 import { Timeline } from './Timeline';
@@ -25,63 +26,6 @@ import './analytics.css';
 
 export interface DashboardProps {
   ws: Workspace;
-}
-
-const MONTHS = [
-  'января',
-  'февраля',
-  'марта',
-  'апреля',
-  'мая',
-  'июня',
-  'июля',
-  'августа',
-  'сентября',
-  'октября',
-  'ноября',
-  'декабря',
-];
-
-function startOfWeek(day: DateOnly): DateOnly {
-  const weekday = (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
-  return addDays(day, -weekday);
-}
-
-function isValidDateOnly(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
-/** Length of the period in calendar days, both ends included. */
-function periodDays(from: DateOnly, to: DateOnly): number {
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`);
-  if (Number.isNaN(start) || Number.isNaN(end)) return 1;
-  return Math.max(1, Math.round((end - start) / 86_400_000) + 1);
-}
-
-/** Period of the screen: "7–13 декабря 2026", "8 декабря 2026". */
-function periodLabel(from: DateOnly, to: DateOnly): string {
-  const [fromYear, fromMonth, fromDay] = from.split('-').map(Number);
-  const [toYear, toMonth, toDay] = to.split('-').map(Number);
-  const month = MONTHS[toMonth - 1] ?? '';
-  const fromMonthName = MONTHS[fromMonth - 1] ?? '';
-  if (from === to) {
-    return `${fromDay} ${fromMonthName} ${fromYear}`;
-  }
-  if (fromMonth === toMonth && fromYear === toYear) {
-    return `${fromDay}–${toDay} ${month} ${toYear}`;
-  }
-  if (fromYear === toYear) {
-    return `${fromDay} ${fromMonthName} – ${toDay} ${month} ${toYear}`;
-  }
-  return `${fromDay}.${fromMonth}.${fromYear} — ${toDay}.${toMonth}.${toYear}`;
 }
 
 export function Dashboard({ ws }: DashboardProps) {
@@ -101,10 +45,7 @@ export function Dashboard({ ws }: DashboardProps) {
     [filter, from, to],
   );
   // The previous interval of the same length never overlaps the selected one.
-  const base = useMemo(() => {
-    const length = periodDays(from, to);
-    return { from: addDays(from, -length), to: addDays(from, -1) };
-  }, [from, to]);
+  const base = useMemo(() => previousPeriod(from, to), [from, to]);
   const baseFilter = useMemo<ReportFilter | null>(
     () => (compare ? { ...currentFilter, from: base.from, to: base.to } : null),
     [base, compare, currentFilter],
@@ -184,6 +125,15 @@ export function Dashboard({ ws }: DashboardProps) {
               value={toDraft}
               onChange={(e) => changePeriod(fromDraft, e.target.value)}
             />
+            {/* The input keeps the system order of the date; the hint names it
+                instead of claiming one fixed format (R24). */}
+            <span
+              className="an-period-format"
+              data-testid="analytics-period-format"
+              title="Формат даты в поле задаётся системой"
+            >
+              Формат даты — как в системе. Период: {shownPeriod}
+            </span>
             {periodError ? (
               <span className="an-period-error" role="alert" data-testid="analytics-period-error">
                 {periodError}

@@ -1,13 +1,18 @@
 /** Private notes of the team lead about an employee (T26, T21). */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatLocalDate } from '../../platform/displayDate';
 import type { Note } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
+import { OperationGate, type DispatchOptions } from '../../application/store';
 
 export interface EmployeeNotesProps {
   employeeId: string;
   notes: Note[];
-  dispatch?: (command: Command) => Promise<Result<{ rev: number }>>;
+  dispatch?: (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
+  /** Requests focus and scroll to the input (daily stage 2, R12). */
+  focusKey?: number;
+  /** A finished daily locks its personal note form (R11). */
+  disabled?: boolean;
 }
 
 interface NoteDraft {
@@ -61,13 +66,29 @@ export function localNoteStamp(date: string, time: string): string | null {
   return local.toISOString();
 }
 
-export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProps) {
+export function EmployeeNotes({
+  employeeId,
+  notes,
+  dispatch,
+  focusKey,
+  disabled = false,
+}: EmployeeNotesProps) {
   // Drafts and edits are stored per employee so switching the profile never
   // moves a text to another employee (review #21).
   const [drafts, setDrafts] = useState<Record<string, NoteDraft>>({});
   const [edits, setEdits] = useState<Record<string, EditDraft>>({});
   const [searches, setSearches] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const [gate] = useState(() => new OperationGate());
+  const containerRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (focusKey === undefined || disabled) return;
+    const input = inputRef.current;
+    input?.focus();
+    containerRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [disabled, employeeId, focusKey]);
 
   const draft = drafts[employeeId] ?? EMPTY_DRAFT;
   const edit = edits[employeeId] ?? null;
@@ -98,7 +119,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
   );
 
   const save = useCallback(() => {
-    if (!dispatch) return;
+    if (!dispatch || disabled) return;
     const text = draft.body.trim();
     if (!text) {
       setErrorFor('Заметка не может быть пустой');
@@ -109,22 +130,26 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
       setErrorFor('Некорректная дата или время заметки');
       return;
     }
-    void dispatch({
+    const command: Command = {
       type: 'saveNote',
       scope: 'employee_private',
       subjectId: employeeId,
       meetingId: null,
       body: text,
       at: stamp,
-    }).then((res) => {
+    };
+    const operationId = gate.begin(JSON.stringify(command));
+    void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
+        gate.failed(operationId, res.error.code);
         setErrorFor(res.error.message);
         return;
       }
+      gate.done(operationId);
       setErrorFor(null);
       setDrafts((prev) => ({ ...prev, [employeeId]: EMPTY_DRAFT }));
     });
-  }, [dispatch, draft, employeeId, setErrorFor]);
+  }, [disabled, dispatch, draft, employeeId, gate, setErrorFor]);
 
   const startEdit = useCallback(
     (note: Note) => {
@@ -158,7 +183,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
   }, [employeeId]);
 
   const saveEdit = useCallback(() => {
-    if (!dispatch || !edit) return;
+    if (!dispatch || disabled || !edit) return;
     const text = edit.body.trim();
     if (!text) {
       setErrorFor('Заметка не может быть пустой');
@@ -169,7 +194,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
       setErrorFor('Некорректная дата или время заметки');
       return;
     }
-    void dispatch({
+    const command: Command = {
       type: 'saveNote',
       noteId: edit.noteId,
       scope: 'employee_private',
@@ -177,24 +202,32 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
       meetingId: null,
       body: text,
       at: stamp,
-    }).then((res) => {
+    };
+    const operationId = gate.begin(JSON.stringify(command));
+    void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
+        gate.failed(operationId, res.error.code);
         setErrorFor(res.error.message);
         return;
       }
+      gate.done(operationId);
       setErrorFor(null);
       cancelEdit();
     });
-  }, [cancelEdit, dispatch, edit, employeeId, setErrorFor]);
+  }, [cancelEdit, disabled, dispatch, edit, employeeId, gate, setErrorFor]);
 
   const remove = useCallback(
     (noteId: string) => {
-      if (!dispatch) return;
-      void dispatch({ type: 'deleteNote', noteId }).then((res) => {
+      if (!dispatch || disabled) return;
+      const command: Command = { type: 'deleteNote', noteId };
+      const operationId = gate.begin(JSON.stringify(command));
+      void dispatch(command, { context: { operationId } }).then((res) => {
         if (!res.ok) {
+          gate.failed(operationId, res.error.code);
           setErrorFor(res.error.message);
           return;
         }
+        gate.done(operationId);
         setErrorFor(null);
         setEdits((prev) => {
           if (prev[employeeId]?.noteId !== noteId) return prev;
@@ -204,11 +237,11 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
         });
       });
     },
-    [dispatch, employeeId, setErrorFor],
+    [disabled, dispatch, employeeId, gate, setErrorFor],
   );
 
   return (
-    <section className="employee-notes" data-testid="employee-notes">
+    <section className="employee-notes" data-testid="employee-notes" ref={containerRef}>
       <input
         className="register-search"
         type="search"
@@ -244,6 +277,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                       type="date"
                       data-testid="employee-note-edit-date"
                       value={edit.date}
+                      disabled={disabled}
                       onChange={(e) => updateEdit({ date: e.target.value })}
                     />
                   </label>
@@ -253,6 +287,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                       type="time"
                       data-testid="employee-note-edit-time"
                       value={edit.time}
+                      disabled={disabled}
                       onChange={(e) => updateEdit({ time: e.target.value })}
                     />
                   </label>
@@ -260,6 +295,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                     type="button"
                     className="btn btn-primary"
                     data-testid="employee-note-edit-save"
+                    disabled={disabled}
                     onClick={saveEdit}
                   >
                     Сохранить
@@ -268,6 +304,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                     type="button"
                     className="btn btn-ghost"
                     data-testid="employee-note-edit-cancel"
+                    disabled={disabled}
                     onClick={cancelEdit}
                   >
                     Отмена
@@ -282,6 +319,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                     className="btn btn-ghost"
                     aria-label="Изменить заметку"
                     data-testid={`employee-note-edit-${note.id}`}
+                    disabled={disabled}
                     onClick={() => startEdit(note)}
                   >
                     Изменить
@@ -291,6 +329,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
                     className="btn btn-ghost btn-icon"
                     aria-label="Удалить заметку"
                     data-testid={`employee-note-delete-${note.id}`}
+                    disabled={disabled}
                     onClick={() => remove(note.id)}
                   >
                     ✕
@@ -303,11 +342,13 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
       )}
       <div className="employee-note-form">
         <textarea
+          ref={inputRef}
           className="register-search"
           rows={2}
           placeholder="Личная заметка"
           data-testid="employee-note-input"
           value={draft.body}
+          disabled={disabled}
           onChange={(e) => updateDraft({ body: e.target.value })}
         />
         <label className="calendar-field">
@@ -316,6 +357,7 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
             type="date"
             data-testid="employee-note-date"
             value={draft.date}
+            disabled={disabled}
             onChange={(e) => updateDraft({ date: e.target.value })}
           />
         </label>
@@ -325,10 +367,17 @@ export function EmployeeNotes({ employeeId, notes, dispatch }: EmployeeNotesProp
             type="time"
             data-testid="employee-note-time"
             value={draft.time}
+            disabled={disabled}
             onChange={(e) => updateDraft({ time: e.target.value })}
           />
         </label>
-        <button type="button" className="btn btn-primary" data-testid="employee-note-save" onClick={save}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          data-testid="employee-note-save"
+          disabled={disabled}
+          onClick={save}
+        >
           Сохранить заметку
         </button>
       </div>

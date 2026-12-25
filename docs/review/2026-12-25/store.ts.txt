@@ -1,0 +1,18 @@
+import {makeDemo} from './src/dev/demo'
+import {withSyntheticHistory} from './src/dev/history'
+import {createFakeAdapter} from './src/dev/fakeAdapter'
+import {WorkspaceStore} from './src/application/store'
+import {analyticsView} from './src/application/analytics'
+import {reportFilter} from './src/domain/reportFilter'
+import {nextScheduledBackup} from './src/application/maintenance'
+async function main(){
+let ws=makeDemo(42,'2026-12-09'), a=createFakeAdapter(ws,{failRead:n=>n===1?{code:'READ_FAILED',message:'test'}:null}),s=new WorkspaceStore(a,ws)
+for(let i=0;i<2;i++) console.log(await s.dispatch({type:'createEmployee',fullName:'Тест',roleId:ws.roles[0].id}))
+console.log(s.getWorkspace().employees.filter(x=>x.fullName==='Тест').length)
+console.log(nextScheduledBackup([],'2026-12-25',{lastRunDay:'2026-12-25'}))
+for(let w of [ws,withSyntheticHistory(ws,3)]){console.log(w.tasks.length,w.events.length,JSON.stringify(w).length)
+for(let [from,to] of [['2026-12-07','2026-12-13'],['2026-01-01','2026-12-31'],['2024-01-01','2026-12-31']]){
+let f=reportFilter({from,to}),times=[]
+for(let i=0;i<8;i++){let t=performance.now();analyticsView(w,f);if(i)times.push(Math.round(performance.now()-t))}
+console.log(from,times.sort((a,b)=>a-b))}}}
+main()

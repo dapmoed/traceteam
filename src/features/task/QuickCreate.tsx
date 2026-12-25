@@ -4,9 +4,10 @@ import type { Context, Workspace } from '../../domain/model';
 import { isDateOnly } from '../../domain/model';
 import { instantiate } from '../../domain/templates';
 import type { Command, Result } from '../../application/contracts';
+import { OperationGate, type DispatchOptions } from '../../application/store';
 import './create.css';
 
-export type CreateDispatch = (command: Command) => Promise<Result<{ rev: number }>>;
+export type CreateDispatch = (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
 
 export interface QuickCreateProps {
   ws: Workspace;
@@ -37,6 +38,7 @@ export function QuickCreate({ ws, dispatch, onCreated, onCancel, onSwitchToFull 
   const [deadline, setDeadline] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gate] = useState(() => new OperationGate());
 
   const selectedTemplate = templates.find((t) => t.id === templateId) ?? null;
   const templateRowCount = useMemo(
@@ -106,12 +108,15 @@ export function QuickCreate({ ws, dispatch, onCreated, onCancel, onSwitchToFull 
       };
     }
     setBusy(true);
-    const res = await dispatch(command);
+    const operationId = gate.begin(JSON.stringify(command));
+    const res = await dispatch(command, { context: { operationId } });
     setBusy(false);
     if (!res.ok) {
+      gate.failed(operationId, res.error.code);
       setError(res.error.message);
       return;
     }
+    gate.done(operationId);
     setError(null);
     onCreated?.();
   };

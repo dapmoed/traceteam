@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../../src/dev/demo';
 import { createFakeAdapter } from '../../src/dev/fakeAdapter';
 import { WorkspaceStore } from '../../src/application/store';
-import { finalizeMeeting } from '../../src/application/meetingSnapshot';
+import { finalizeMeeting, type MeetingSnapshot } from '../../src/application/meetingSnapshot';
+import { buildExport, exportFiles } from '../../src/application/export';
+import { analyticsView } from '../../src/application/analytics';
+import { reportFilter } from '../../src/domain/reportFilter';
 import { DEFAULT_SECTIONS, renderMarkdown } from '../../src/integrations/markdown';
 import type { Workspace } from '../../src/domain/model';
 
@@ -80,7 +83,7 @@ describe('T28 snapshot of the meeting', () => {
       },
     ];
     const snapshot = finalizeMeeting(ws, 'meeting-1', contextOf(ws), { discussed: [parent.id] });
-    const markdown = renderMarkdown(snapshot);
+    const markdown = renderMarkdown(snapshot as unknown as MeetingSnapshot);
     expect(markdown).toContain('ОБЩАЯ-СТРОКА-договорились');
     expect(markdown).not.toContain('ЛИЧНАЯ-СТРОКА-не для экспорта');
     expect(JSON.stringify(snapshot)).not.toContain('ЛИЧНАЯ-СТРОКА-не для экспорта');
@@ -389,5 +392,164 @@ describe('T28 snapshot of the meeting', () => {
     expect(notes.length).toBeGreaterThan(0);
     const snapshot = JSON.parse(next.meetings[0].finalSnapshotJson!) as { comments: Array<{ body: string }> };
     expect(snapshot.comments.some((c) => c.body.includes('Продолжаем завтра'))).toBe(true);
+  });
+
+  it('R10 startMeeting stores the local day and finalize keeps it', async () => {
+    const ws = demo();
+    const adapter = createFakeAdapter(ws);
+    const store = new WorkspaceStore(adapter, ws);
+    const parent = taskByKey(ws, 'TT-125');
+    const start = await store.dispatch(
+      {
+        type: 'startMeeting',
+        meetingId: 'meeting-new',
+        startedAt: '2026-12-09T18:59:00.000Z',
+        date: '2026-12-09',
+        previousEnd: null,
+        agenda: [{ subjectKind: 'task', subjectId: parent.id }],
+      },
+      {
+        meetingId: 'meeting-new',
+        context: { now: '2026-12-09T18:59:00.000Z', today: '2026-12-09' },
+      },
+    );
+    expect(start.ok).toBe(true);
+    expect(store.getWorkspace().meetings.find((m) => m.id === 'meeting-new')?.date).toBe('2026-12-09');
+
+    // The meeting ends after local midnight, but keeps its start day and UTC end time.
+    const finish = await store.dispatch(
+      {
+        type: 'finalizeMeeting',
+        meetingId: 'meeting-new',
+        discussed: [parent.id],
+        notes: '',
+        startedAt: '2026-12-09T18:59:00.000Z',
+      },
+      {
+        meetingId: 'meeting-new',
+        context: { now: '2026-12-10T00:05:00.000Z', today: '2026-12-10' },
+      },
+    );
+    expect(finish.ok).toBe(true);
+    const meeting = store.getWorkspace().meetings.find((m) => m.id === 'meeting-new')!;
+    expect(meeting.date).toBe('2026-12-09');
+    expect(meeting.endedAt).toBe('2026-12-10T00:05:00.000Z');
+    const snapshot = JSON.parse(meeting.finalSnapshotJson!) as { date: string; finishedAt: string };
+    expect(snapshot.date).toBe('2026-12-09');
+    expect(snapshot.finishedAt).toBe('2026-12-10T00:05:00.000Z');
+  });
+
+  it('R10 a stored meeting day is used by the snapshot instead of ctx.today', async () => {
+    const ws = demo();
+    const parent = taskByKey(ws, 'TT-125');
+    ws.meetings.push({
+      id: 'meeting-day',
+      startedAt: '2026-12-09T18:59:00.000Z',
+      endedAt: null,
+      previousEnd: null,
+      stage: 1,
+      cursorId: null,
+      notes: '',
+      finalSnapshotJson: null,
+      date: '2026-12-09',
+    });
+    const adapter = createFakeAdapter(ws);
+    const store = new WorkspaceStore(adapter, ws);
+    const finish = await store.dispatch(
+      {
+        type: 'finalizeMeeting',
+        meetingId: 'meeting-day',
+        discussed: [parent.id],
+        notes: '',
+        startedAt: '2026-12-09T18:59:00.000Z',
+      },
+      {
+        meetingId: 'meeting-day',
+        context: { now: '2026-12-10T00:05:00.000Z', today: '2026-12-10' },
+      },
+    );
+    expect(finish.ok).toBe(true);
+    const meeting = store.getWorkspace().meetings.find((m) => m.id === 'meeting-day')!;
+    expect(meeting.date).toBe('2026-12-09');
+    expect((JSON.parse(meeting.finalSnapshotJson!) as { date: string }).date).toBe('2026-12-09');
+  });
+
+  it('R12 a private note of stage 2 is kept for the owner and absent from snapshot and exports', async () => {
+    const ws = demo();
+    const adapter = createFakeAdapter(ws);
+    const store = new WorkspaceStore(adapter, ws);
+    const parent = taskByKey(ws, 'TT-125');
+    const employee = ws.employees.find((e) => e.fullName.startsWith('Сидоров'))!;
+    const privateText = 'ЛИЧНАЯ-Р12-ЭКСПОРТ';
+
+    const saved = await store.dispatch({
+      type: 'saveNote',
+      scope: 'employee_private',
+      subjectId: employee.id,
+      meetingId: null,
+      body: privateText,
+    });
+    expect(saved.ok).toBe(true);
+    const note = store.getWorkspace().notes.find((n) => n.body === privateText)!;
+    expect(note.scope).toBe('employee_private');
+    expect(note.subjectId).toBe(employee.id);
+    expect(note.meetingId).toBeNull();
+    expect(
+      store.getWorkspace().events.find((event) => event.entityId === note.id)?.meetingId,
+    ).toBeNull();
+
+    const start = await store.dispatch(
+      {
+        type: 'startMeeting',
+        meetingId: 'meeting-1',
+        startedAt: '2026-12-09T09:00:00.000Z',
+        date: '2026-12-09',
+        previousEnd: null,
+        agenda: [{ subjectKind: 'task', subjectId: parent.id }],
+      },
+      {
+        meetingId: 'meeting-1',
+        context: { now: '2026-12-09T09:00:00.000Z', today: '2026-12-09' },
+      },
+    );
+    expect(start.ok).toBe(true);
+    const finish = await store.dispatch(
+      {
+        type: 'finalizeMeeting',
+        meetingId: 'meeting-1',
+        discussed: [parent.id],
+        notes: '',
+        startedAt: '2026-12-09T09:00:00.000Z',
+      },
+      {
+        meetingId: 'meeting-1',
+        context: { now: '2026-12-09T10:00:00.000Z', today: '2026-12-09' },
+      },
+    );
+    expect(finish.ok).toBe(true);
+    const next = store.getWorkspace();
+    const meeting = next.meetings.find((m) => m.id === 'meeting-1')!;
+    const snapshot = JSON.parse(meeting.finalSnapshotJson!) as {
+      date: string;
+      comments: Array<{ body: string; scope: string }>;
+    };
+    expect(snapshot.date).toBe('2026-12-09');
+    expect(JSON.stringify(snapshot)).not.toContain(privateText);
+    expect(snapshot.comments.every((c) => c.scope !== 'employee_private')).toBe(true);
+    const markdown = renderMarkdown(snapshot as unknown as MeetingSnapshot);
+    expect(markdown).not.toContain(privateText);
+    expect(markdown).toContain('## Этап 2');
+
+    const filter = reportFilter({ from: '2026-12-07', to: '2026-12-13' });
+    const view = analyticsView(next, filter);
+    const book = buildExport(next, view, filter);
+    const xlsx = exportFiles(book, 'xlsx');
+    expect(JSON.stringify(xlsx)).not.toContain(privateText);
+    const csv = exportFiles(book, 'csv');
+    for (const file of csv) {
+      expect(String(file.content ?? '')).not.toContain(privateText);
+    }
+    // The note itself is still available to the owner's workspace.
+    expect(next.notes.some((n) => n.body === privateText && n.subjectId === employee.id)).toBe(true);
   });
 });

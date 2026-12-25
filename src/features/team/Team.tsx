@@ -3,15 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DateOnly, Range, Workspace } from '../../domain/model';
 import { addDays } from '../../domain/model';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
-import type { Command, Result } from '../../application/contracts';
 import { teamRoster } from '../../application/personView';
 import { AbsenceImport } from './AbsenceImport';
-import { EmployeeForm } from './EmployeeForm';
+import { EmployeeForm, type DispatchCommand } from './EmployeeForm';
 import { Profile } from './Profile';
 
 export interface TeamProps {
   ws: Workspace;
-  dispatch?: (command: Command) => Promise<Result<{ rev: number }>>;
+  dispatch?: DispatchCommand;
   onGoToPlanner?: (employeeId: string) => void;
 }
 

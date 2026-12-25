@@ -257,6 +257,114 @@ export function makePhoneDemo(): Workspace {
     },
   ];
 
+  // The saved final snapshot of the finished daily: it keeps the titles and
+  // the notes of the meeting even after the task changes on the computer (R23).
+  const historySnapshot = {
+    id: uuid('000000000961'),
+    date: '2026-12-09',
+    finishedAt: '2026-12-09T09:45:00.000Z',
+    participants: [
+      { employeeId: siderov, fullName: 'Сидоров Алексей', roleName: 'Разработчик' },
+      { employeeId: ivanov, fullName: 'Иванов Илья', roleName: 'Разработчик' },
+      { employeeId: sokolova, fullName: 'Соколова Мария', roleName: 'Аналитик' },
+    ],
+    absences: [],
+    stages: {
+      analyst: [
+        {
+          leadName: 'Соколова Мария',
+          parents: [],
+          standalone: [
+            {
+              taskId: uuid('000000000911'),
+              key: 'TT-127',
+              title: 'Реализация SMTP-коннектора',
+              status: 'В работе',
+              employeeName: 'Сидоров Алексей',
+              start: '2026-12-09',
+              end: '2026-12-11',
+              deadline: null,
+              percent: 0,
+            },
+          ],
+        },
+      ],
+      employee: [
+        {
+          employeeId: siderov,
+          fullName: 'Сидоров Алексей',
+          roleName: 'Разработчик',
+          absence: null,
+          items: [
+            {
+              taskId: uuid('000000000911'),
+              key: 'TT-127',
+              title: 'Реализация SMTP-коннектора',
+              status: 'В работе',
+              employeeName: 'Сидоров Алексей',
+              start: '2026-12-09',
+              end: '2026-12-11',
+              deadline: null,
+              percent: 0,
+            },
+            {
+              taskId: uuid('000000000912'),
+              key: 'TT-152',
+              title: 'Документирование API почтового шлюза',
+              status: 'В работе',
+              employeeName: 'Сидоров Алексей',
+              start: '2026-12-09',
+              end: '2026-12-10',
+              deadline: null,
+              percent: 0,
+            },
+          ],
+        },
+      ],
+    },
+    decisions: [
+      {
+        taskId: uuid('000000000911'),
+        key: 'TT-127',
+        title: 'Реализация SMTP-коннектора',
+        kind: 'atomic',
+        discussed: true,
+      },
+      {
+        taskId: uuid('000000000913'),
+        key: 'TT-130',
+        title: 'Параллельная доработка API почты',
+        kind: 'atomic',
+        discussed: true,
+      },
+    ],
+    comments: [
+      {
+        scope: 'meeting',
+        subjectId: uuid('000000000961'),
+        body: 'Обсудили запуск SMTP-коннектора.',
+        createdAt: '2026-12-09T09:45:00.000Z',
+      },
+    ],
+    changes: [
+      {
+        entityKind: 'task',
+        entityId: uuid('000000000911'),
+        type: 'status_changed',
+        at: '2026-12-09T09:30:00.000Z',
+        comment: 'Начали подключение к SMTP.',
+      },
+    ],
+    statistics: {
+      parents: 0,
+      closedChildren: 0,
+      totalChildren: 1,
+      percent: 0,
+      discussed: 2,
+      employees: 3,
+    },
+  };
+
   const meetings = [
     {
       id: uuid('000000000961'),
@@ -266,6 +374,16 @@ export function makePhoneDemo(): Workspace {
       stage: 2,
       cursorId: null,
       notes: 'Обсудили запуск SMTP-коннектора.',
+      finalSnapshotJson: JSON.stringify(historySnapshot),
+    },
+    {
+      id: uuid('000000000962'),
+      startedAt: '2026-12-10T09:00:00.000Z',
+      endedAt: null,
+      previousEnd: null,
+      stage: 1,
+      cursorId: null,
+      notes: 'Черновик следующей встречи.',
       finalSnapshotJson: null,
     },
   ];
@@ -351,4 +469,75 @@ export function makePhoneDemo(): Workspace {
     absences: [],
     scheduleConflicts: [],
   };
+}
+
+/**
+ * The long team for the scroll and geometry checks of the phone (R19):
+ * the base set plus 24 employees with works on the week of 7–13 December.
+ */
+export function makePhoneDemoLong(): Workspace {
+  const base = makePhoneDemo();
+  const roleDev = base.roles[0].id;
+  const workDev = base.workTypes[0].id;
+  const colors = ['#66C58B', '#A78BFA', '#F59799'];
+  const employees = [...base.employees];
+  const tasks = [...base.tasks];
+  const atomics = [...base.atomics];
+  const cycles = [...base.cycles];
+  const baselinePeriods = [...base.baselinePeriods];
+  for (let index = 0; index < 24; index += 1) {
+    const two = String(index + 1).padStart(2, '0');
+    const employeeId = uuid(`2000000000${two}`);
+    const taskId = uuid(`3000000000${two}`);
+    const cycleId = uuid(`4000000000${two}`);
+    const periodId = uuid(`5000000000${two}`);
+    const planned = { id: periodId, start: '2026-12-07', end: '2026-12-13', workDays: 7, gapBefore: 0 };
+    employees.push({
+      id: employeeId,
+      roleId: roleDev,
+      fullName: `Сотрудник ${two}`,
+      color: colors[index % colors.length],
+      archivedAt: null,
+    });
+    tasks.push({
+      id: taskId,
+      kind: 'atomic',
+      parentId: null,
+      title: `Длинная задача ${two}`,
+      description: `Работа длинной команды ${two}.`,
+      jiraKey: `TT-2${two}`,
+      position: 10 + index,
+      createdAt: '2026-12-01T09:00:00.000Z',
+      trashGroupId: null,
+    });
+    atomics.push({
+      taskId,
+      workTypeId: workDev,
+      status: 'active',
+      firstStartedOn: '2026-12-07',
+      firstPlan: [planned],
+      latestCycleId: cycleId,
+    });
+    cycles.push({
+      id: cycleId,
+      taskId,
+      sequence: 1,
+      employeeId,
+      estimateMin: 480,
+      requestedDays: null,
+      periods: [planned],
+      openedOn: '2026-12-07',
+      closedOn: null,
+      frozenAllocation: null,
+    });
+    baselinePeriods.push({
+      taskId,
+      employeeId,
+      start: planned.start,
+      end: planned.end,
+      workDays: planned.workDays,
+      gapBefore: planned.gapBefore,
+    });
+  }
+  return { ...base, employees, tasks, atomics, cycles, baselinePeriods };
 }

@@ -7,6 +7,15 @@ Chromium и WebKit (Playwright), синтетические данные, вре
 ([план](superpowers/plans/2026-12-24-remediation.md)); числа сценария не менялись,
 T38 и набор проверок проходят повторно.
 
+Дополнено 25.12.2026 по повторному ревью: закрыты R01–R29 (2 P0, 19 P1, 8 P2) локально —
+Rust/SQLite, Vitest, Chromium/WebKit; итоговый прогон: `npm run test:unit` — **511 passed
+(53 файла)**, `npm run test:e2e -- --workers=4` — **302 passed (151 Chromium + 151 WebKit)**,
+`cargo test --locked` — **150 passed**, `check`/`build`/`clippy`/`git diff --check` — чисто.
+Подробности и ограничения — [план R01–R29](superpowers/plans/2026-12-25-remediation.md) и
+[evidence](superpowers/plans/evidence/2026-12-25-remediation/README.md). Нативные проверки
+новых мобильных правок (R16–R23, R25, R22-opener), нативного окна/медленного диска (R26)
+и Windows в этой сессии не выполнялись (см. разделы 5 и 7).
+
 Документ описывает сквозной сценарий приёмки (B), визуальную сверку с утверждёнными
 образцами §2 спецификации и состояние нативных проверок (N).
 
@@ -294,10 +303,12 @@ Development, локальный профиль `LocalProvision`; старая с
 запрос локальной сети, и первый запрос сопряжения может завершиться «Сервер недоступен:
 No route to host (os error 65)» (повтор после «Разрешить» успешен).
 
-Проверки после правок 25.12.2026: `cargo test --locked` — 124 passed (22 набора,
-0 failed), `cargo clippy --locked ... -- -D warnings` — чисто, `npm run check` — чисто,
-`npm run build` — успешно, `npm run test:unit` — 449 passed (52 файла),
-`npm run test:e2e` — 272 passed (~1,6 мин), `git diff --check` — чисто.
+Проверки после правок 25.12.2026 (R01–R29): `cargo test --locked` — 150 passed
+(0 failed), `cargo clippy --locked ... -- -D warnings` — чисто, `npm run check` — чисто,
+`npm run build` — успешно, `npm run test:unit` — 511 passed (53 файла),
+`npm run test:e2e -- --workers=4` — 302 passed (151 Chromium + 151 WebKit, ~1,8 мин),
+`git diff --check` — чисто. A0 на реальной SQLite — 4 passed (21 команда, 1 920 из 8 880
+минут = 22 %, повтор кнопки формы без дубля).
 
 ## 6. Изменения по итогам приёмки
 
@@ -320,8 +331,26 @@ No route to host (os error 65)» (повтор после «Разрешить»
 (Chromium и WebKit), `git diff --check` — чисто. Нативные проверки N и устройства
 остаются BLOCKED (см. раздел 5 и 7).
 
+### Повторное ревью 25.12.2026 — R01–R29
+
+План и доказательства: [2026-12-25-remediation.md](superpowers/plans/2026-12-25-remediation.md),
+[evidence/2026-12-25-remediation](superpowers/plans/evidence/2026-12-25-remediation/README.md).
+P0 R01/R02 закрыты локально (ротация копий только по точной дате/владельцу/подтверждённой
+копии с проверкой публикации; полная подготовка и чтение WorkspaceDto до публикации
+восстановления). Остальные R01–R29: PASS локально (Rust/SQLite, Vitest, Chromium/WebKit),
+с отдельными PARTIAL/BLOCKED по нативным платформам (R04/R06 — нативная папка/устройство,
+R13–R15/R22/R23/R25/R28/R29 — физический iPhone и нативный opener, R26 — нативное окно и
+медленный диск, R24 — реальные webview, R29 — Windows). Новые экраны телефона R23 не
+имеют отдельного согласованного макета (варианты A/B/C в evidence, выбран A до
+согласования). Числа сценария T38 не изменились.
+
 ## 7. Что осталось за пределами проверки
 
+- Повторная нативная проверка после R01–R29: в этой сессии нативное окно/приложение macOS
+  не пересобиралось и не запускалось, физический iPhone не запускался; новые мобильные
+  R16–R23/R25/R22-opener проверены unit `T37`, браузерным стендом Chromium/WebKit и Rust
+  `tests/phone.rs`, но не на устройстве; нативное окно и медленный диск для R26 не
+  замерялись; Windows остаётся BLOCKED.
 - Нативный запуск macOS проверен 25.12.2026 в изолированном профиле (см. раздел 5);
   Windows остаётся BLOCKED (нет Windows Build Tools). На физическом iPhone проверены
   debug-сборка, сопряжение по LAN, Keychain-сессия, получение и обновление копии,

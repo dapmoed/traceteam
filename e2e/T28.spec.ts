@@ -119,3 +119,71 @@ test('T28 the history of the meetings shows the finished meeting', async ({ page
   await expect(page.getByTestId('meeting-history')).toBeVisible();
   await expect(page.getByTestId('meeting-history').getByRole('button')).not.toHaveCount(0);
 });
+
+test('R12 review a private note of stage 2 stays with one employee and out of the snapshot and export', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByTestId('nav-daily').click();
+  await page.getByTestId('daily-stage-employee').click();
+  await expect(page.getByTestId('daily-employee-stage')).toBeVisible();
+
+  const buttons = page.locator('[data-testid^="daily-private-note-"]');
+  await expect(buttons).not.toHaveCount(0);
+  const firstTestId = (await buttons.nth(0).getAttribute('data-testid'))!;
+  const secondTestId = (await buttons.nth(1).getAttribute('data-testid'))!;
+  const firstEmployeeId = firstTestId.replace('daily-private-note-', '');
+  const secondEmployeeId = secondTestId.replace('daily-private-note-', '');
+
+  await page.getByTestId(firstTestId).click();
+  await expect(page.getByTestId('daily-private-notes')).toBeVisible();
+  await expect(page.getByTestId('employee-note-input')).toBeFocused();
+  await page.getByTestId('employee-note-input').fill('ЛИЧНАЯ-Р12-ПЕРВЫЙ');
+
+  // Switching the recipient never moves the typed text to another employee.
+  await page.getByTestId(secondTestId).click();
+  await expect(page.getByTestId('employee-note-input')).toHaveValue('');
+  await page.getByTestId('employee-note-input').fill('ЛИЧНАЯ-Р12-ВТОРОЙ');
+  await page.getByTestId('employee-note-save').click();
+  await expect(page.getByTestId('daily-private-notes')).toContainText('ЛИЧНАЯ-Р12-ВТОРОЙ');
+
+  await page.getByTestId(firstTestId).click();
+  await expect(page.getByTestId('employee-note-input')).toHaveValue('ЛИЧНАЯ-Р12-ПЕРВЫЙ');
+  await expect(page.getByTestId('daily-private-notes')).not.toContainText('ЛИЧНАЯ-Р12-ВТОРОЙ');
+  await page.getByTestId('employee-note-save').click();
+  await expect(page.getByTestId('daily-private-notes')).toContainText('ЛИЧНАЯ-Р12-ПЕРВЫЙ');
+
+  // Closing the note returns focus to the employee row and keeps the common notes clean.
+  await page.getByTestId('daily-private-note-close').click();
+  await expect(page.getByTestId('daily-private-notes')).toHaveCount(0);
+  await expect(page.getByTestId(firstTestId)).toBeFocused();
+  await expect(page.getByTestId('daily-notes')).toHaveValue('');
+
+  // The finished snapshot and Markdown never include the personal text.
+  await page.getByTestId('daily-finish').click();
+  await expect(page.getByTestId('meeting-snapshot')).toBeVisible();
+  await expect(page.getByTestId('snapshot-markdown')).not.toContainText('ЛИЧНАЯ-Р12');
+
+  // Each employee sees only their own note in the team profile.
+  await page.getByTestId('nav-team').click();
+  await expect(page.getByTestId('team-screen')).toBeVisible();
+  await page.getByTestId(`team-item-${firstEmployeeId}`).click();
+  await page.getByTestId('profile-tab-notes').click();
+  await expect(page.getByTestId('employee-notes')).toContainText('ЛИЧНАЯ-Р12-ПЕРВЫЙ');
+  await expect(page.getByTestId('employee-notes')).not.toContainText('ЛИЧНАЯ-Р12-ВТОРОЙ');
+  await page.getByTestId(`team-item-${secondEmployeeId}`).click();
+  await page.getByTestId('profile-tab-notes').click();
+  await expect(page.getByTestId('employee-notes')).toContainText('ЛИЧНАЯ-Р12-ВТОРОЙ');
+  await expect(page.getByTestId('employee-notes')).not.toContainText('ЛИЧНАЯ-Р12-ПЕРВЫЙ');
+
+  // The history export of the finished meeting still excludes the personal notes.
+  await page.getByTestId('nav-daily').click();
+  await page.getByTestId('daily-history').click();
+  await page
+    .getByTestId('meeting-history')
+    .getByRole('button', { name: /завершена/ })
+    .first()
+    .click();
+  await expect(page.getByTestId('meeting-history').getByTestId('snapshot-markdown')).not.toContainText(
+    'ЛИЧНАЯ-Р12',
+  );
+});

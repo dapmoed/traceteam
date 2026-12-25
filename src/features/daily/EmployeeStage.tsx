@@ -7,6 +7,9 @@ export interface EmployeeStageProps {
   groups: EmployeeGroup[];
   hiddenTotal: number;
   onOpenTask: (taskId: string) => void;
+  locked?: boolean;
+  activeNoteEmployeeId?: string | null;
+  onOpenPrivateNote?: (employeeId: string) => void;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -16,7 +19,15 @@ const STATUS_LABEL: Record<string, string> = {
   closed: 'Закрыта',
 };
 
-export function EmployeeStage({ meeting, groups, hiddenTotal, onOpenTask }: EmployeeStageProps) {
+export function EmployeeStage({
+  meeting,
+  groups,
+  hiddenTotal,
+  onOpenTask,
+  locked = false,
+  activeNoteEmployeeId = null,
+  onOpenPrivateNote,
+}: EmployeeStageProps) {
   return (
     <div className="daily-blocks" data-testid="daily-employee-stage">
       {groups.length === 0 ? (
@@ -31,9 +42,23 @@ export function EmployeeStage({ meeting, groups, hiddenTotal, onOpenTask }: Empl
       ) : null}
       {groups.map((group) => (
         <section key={group.employeeId} className="daily-block" data-testid={`daily-group-${group.employeeId}`}>
-          <h3 className="daily-block-title">
-            {group.employeeName} <span className="muted">{group.roleName}</span>
-          </h3>
+          <div className="daily-block-head">
+            <h3 className="daily-block-title">
+              {group.employeeName} <span className="muted">{group.roleName}</span>
+            </h3>
+            {onOpenPrivateNote ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid={`daily-private-note-${group.employeeId}`}
+                aria-expanded={activeNoteEmployeeId === group.employeeId}
+                disabled={locked}
+                onClick={() => onOpenPrivateNote(group.employeeId)}
+              >
+                {activeNoteEmployeeId === group.employeeId ? 'Скрыть личную заметку' : 'Личная заметка'}
+              </button>
+            ) : null}
+          </div>
           {group.absence ? (
             <p className="daily-absence" data-testid={`daily-absence-${group.employeeId}`}>
               {group.absence.typeName} · {formatRu(group.absence.start)} — {formatRu(group.absence.end)}
@@ -58,7 +83,7 @@ export function EmployeeStage({ meeting, groups, hiddenTotal, onOpenTask }: Empl
                   hidden={item.hidden}
                 >
                   <td>
-                    <button type="button" className="btn btn-ghost daily-title-button" onClick={() => onOpenTask(item.taskId)}>
+                    <button type="button" className="btn btn-ghost daily-title-button" disabled={locked} onClick={() => onOpenTask(item.taskId)}>
                       {item.jiraKey ? `${item.jiraKey} ` : ''}
                       {item.title}
                     </button>

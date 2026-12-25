@@ -12,6 +12,14 @@ pub mod workspace;
 use rusqlite::Connection;
 use std::path::Path;
 
+/// Recognises an interrupted restore before the database is opened (R05).
+/// Must be called on startup before `open_connection`.
+pub fn recover_interrupted_restore(
+    path: &Path,
+) -> Result<restore::RecoveryReport, backup::BackupError> {
+    restore::recover_interrupted_restore(path)
+}
+
 /// Open the workspace database with required PRAGMAs on every connection.
 pub fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;

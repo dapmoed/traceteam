@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Command, Result } from '../../application/contracts';
 import type { Employee, Workspace } from '../../domain/model';
 import { validateEmployeeName } from '../../domain/directory';
-import type { DispatchOptions } from '../../application/store';
+import { OperationGate, type DispatchOptions } from '../../application/store';
 
 export type DispatchCommand = (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
 
@@ -35,6 +35,7 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
   const [color, setColor] = useState(employee?.color ?? DEFAULT_COLOR);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gate] = useState(() => new OperationGate());
 
   const submit = async () => {
     const nameError = validateEmployeeName(fullName);
@@ -53,25 +54,29 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
     setError(null);
     setBusy(true);
     try {
+      const trimmedName = fullName.trim();
       if (employee) {
-        const updates: Array<{ field: string; value: unknown }> = [];
-        if (employee.fullName !== fullName.trim()) updates.push({ field: 'fullName', value: fullName.trim() });
-        if (employee.roleId !== roleId) updates.push({ field: 'roleId', value: roleId });
-        if (employee.color !== color) updates.push({ field: 'color', value: color });
-        for (const u of updates) {
-          const res = await dispatch({ type: 'setField', entity: 'employee', id: employee.id, field: u.field, value: u.value });
-          if (!res.ok) {
-            setError(res.error.message);
-            return;
-          }
-        }
-        onDone?.(employee.id);
-      } else {
-        const res = await dispatch({ type: 'createEmployee', fullName: fullName.trim(), roleId, color });
+        // One ChangeSet updates the whole employee (R08) and keeps its id on retry (R07).
+        const command: Command = { type: 'updateEmployee', id: employee.id, fullName: trimmedName, roleId, color };
+        const operationId = gate.begin(JSON.stringify(command));
+        const res = await dispatch(command, { context: { operationId } });
         if (!res.ok) {
+          gate.failed(operationId, res.error.code);
           setError(res.error.message);
           return;
         }
+        gate.done(operationId);
+        onDone?.(employee.id);
+      } else {
+        const command: Command = { type: 'createEmployee', fullName: trimmedName, roleId, color };
+        const operationId = gate.begin(JSON.stringify(command));
+        const res = await dispatch(command, { context: { operationId } });
+        if (!res.ok) {
+          gate.failed(operationId, res.error.code);
+          setError(res.error.message);
+          return;
+        }
+        gate.done(operationId);
         setFullName('');
         setColor(DEFAULT_COLOR);
         onDone?.('');

@@ -32,7 +32,13 @@ export interface SyncStatus {
   serverName: string | null;
   devices: number;
   rev: number;
+  /** The moment of the last confirmed delivery of the copy to the phone. */
   lastSuccessAt: number | null;
+  /** The moment of the last authenticated request for the data (manifest or
+   * snapshot). It is not proof of delivery (R14). */
+  lastRequestAt?: number | null;
+  /** The revision that a paired device confirmed after the publication (R14). */
+  confirmedRev?: number | null;
   /** The moment of the last snapshot publication, separate from the exchange. */
   snapshotAt?: number | null;
   discoveryAvailable: boolean;
@@ -131,6 +137,8 @@ export function parseSyncStatus(value: unknown): SyncStatus | null {
     devices: v.devices,
     rev: v.rev,
     lastSuccessAt: typeof v.lastSuccessAt === 'number' ? v.lastSuccessAt : null,
+    lastRequestAt: typeof v.lastRequestAt === 'number' ? v.lastRequestAt : null,
+    confirmedRev: typeof v.confirmedRev === 'number' ? v.confirmedRev : null,
     snapshotAt: typeof v.snapshotAt === 'number' ? v.snapshotAt : null,
     discoveryAvailable: v.discoveryAvailable !== false,
   };
@@ -221,6 +229,8 @@ export function createDemoSync(): SyncBridge {
     devices: devices.length,
     rev,
     lastSuccessAt: running ? 1_700_000_000 : null,
+    lastRequestAt: running ? 1_700_000_050 : null,
+    confirmedRev: running ? rev : null,
     snapshotAt: running ? 1_700_000_100 : null,
     discoveryAvailable: true,
   });

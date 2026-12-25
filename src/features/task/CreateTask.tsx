@@ -4,6 +4,7 @@ import type { Workspace } from '../../domain/model';
 import { isDateOnly } from '../../domain/model';
 import { instantiate, validateDraftEdge } from '../../domain/templates';
 import type { Command } from '../../application/contracts';
+import { OperationGate } from '../../application/store';
 import { draftContext, type CreateDispatch } from './QuickCreate';
 import './create.css';
 
@@ -60,6 +61,7 @@ export function CreateTask({ ws, dispatch, onCreated, onCancel }: CreateTaskProp
   const [requestedDays, setRequestedDays] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gate] = useState(() => new OperationGate());
 
   const composite = children.length > 0;
 
@@ -244,12 +246,16 @@ export function CreateTask({ ws, dispatch, onCreated, onCancel }: CreateTaskProp
       };
     }
     setBusy(true);
-    const res = await dispatch({ type: 'createTaskTree', input });
+    const command: Command = { type: 'createTaskTree', input };
+    const operationId = gate.begin(JSON.stringify(command));
+    const res = await dispatch(command, { context: { operationId } });
     setBusy(false);
     if (!res.ok) {
+      gate.failed(operationId, res.error.code);
       setError(res.error.message);
       return;
     }
+    gate.done(operationId);
     setError(null);
     onCreated?.();
   };

@@ -396,6 +396,8 @@ export type Command =
       type: 'startMeeting';
       meetingId: ID;
       startedAt: Instant;
+      /** Local calendar day fixed at the meeting start (R10). */
+      date?: DateOnly;
       previousEnd?: Instant | null;
       agenda: Array<{ subjectKind: string; subjectId: ID }>;
     }
@@ -412,6 +414,8 @@ export type Command =
       discussed: ID[];
       notes: string;
       startedAt: Instant;
+      /** Local calendar day of the meeting when it is not stored yet (R10). */
+      date?: DateOnly;
     }
   | {
       type: 'applyAbsences';
@@ -433,6 +437,7 @@ export type Command =
       label: string | null;
     }
   | { type: 'createEmployee'; fullName: string; roleId: ID; color?: string }
+  | { type: 'updateEmployee'; id: ID; fullName: string; roleId: ID; color: string }
   | { type: 'createRole'; name: string; color?: string | null }
   | { type: 'createWorkType'; name: string; color: string }
   | { type: 'createAbsenceType'; code: string; name: string; unavailable?: boolean }

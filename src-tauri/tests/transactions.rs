@@ -100,7 +100,7 @@ fn t07_fresh_database_migrates_and_persists_after_reopen() {
         let mut conn = open_connection(&path).unwrap();
         let report = migrate_connection(&mut conn, Some(&path), &MigrateOptions::new("2026-12-09")).unwrap();
         assert!(report.initialized);
-        assert_eq!(report.to_version, 4);
+        assert_eq!(report.to_version, 5);
         let ws = read_workspace(&conn).unwrap();
         assert_eq!(ws.rev, 0);
         assert_eq!(ws.roles.len(), 4);
@@ -113,7 +113,7 @@ fn t07_fresh_database_migrates_and_persists_after_reopen() {
         let mut conn = open_connection(&path).unwrap();
         let report = migrate_connection(&mut conn, Some(&path), &MigrateOptions::new("2026-12-09")).unwrap();
         assert!(!report.initialized);
-        assert_eq!(report.from_version, 4);
+        assert_eq!(report.from_version, 5);
         let ws = read_workspace(&conn).unwrap();
         assert_eq!(ws.rev, 1);
         assert_eq!(ws.employees.len(), 1);
@@ -178,7 +178,7 @@ fn t07_failed_backup_blocks_migration_and_keeps_old_version_openable() {
         let opts = MigrateOptions::new("2026-12-09");
         let report = migrate_connection(&mut conn, Some(&path), &opts).unwrap();
         assert_eq!(report.from_version, 1);
-        assert_eq!(report.to_version, 4);
+        assert_eq!(report.to_version, 5);
         let backup = report.backup_path.expect("backup created");
         assert!(backup.exists());
         // backup verifies and holds old version
@@ -187,7 +187,7 @@ fn t07_failed_backup_blocks_migration_and_keeps_old_version_openable() {
         let bversion: i64 = bconn.query_row("SELECT schema_version FROM meta WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(bversion, 1);
         let version: i64 = conn.query_row("SELECT schema_version FROM meta WHERE id = 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

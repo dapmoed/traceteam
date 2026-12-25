@@ -27,9 +27,18 @@ import type { DeviceSummary, SyncBridge } from '../platform/iosSync';
 import { PhonePlanner } from '../features/phone/Planner';
 import { PhoneTaskReader } from '../features/phone/TaskReader';
 import { Pair } from '../features/phone/Pair';
-import { PhoneAnalytics, PhoneMore, PhoneTasks, PhoneTeam } from '../features/phone/Sections';
+import {
+  PhoneAnalytics,
+  PhoneMore,
+  PhoneTasks,
+  PhoneTeam,
+  phoneAnalyticsDefault,
+  type PhoneAnalyticsState,
+} from '../features/phone/Sections';
+import type { RegisterFilters } from '../domain/taskQuery';
 import { formatLastSuccess } from '../features/phone/lastSuccess';
-import { mondayOf, type PhoneView } from '../features/phone/grid';
+import { stepAnchor, type PhoneView } from '../features/phone/grid';
+import { openJiraIssue } from '../platform/tauri';
 import { applyTheme, resolveTheme } from './theme';
 import './phone.css';
 
@@ -72,6 +81,19 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
   const [screen, setScreen] = useState<'main' | 'pair'>('main');
   const [section, setSection] = useState<PhoneSection>('plan');
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  // The query of the registry lives above the section: it survives the return
+  // from the card and the switch of the sections (R21).
+  const [tasksSearch, setTasksSearch] = useState('');
+  const [registerFilters, setRegisterFilters] = useState<RegisterFilters>({
+    employeeId: null,
+    roleId: null,
+    workTypeId: null,
+    status: null,
+  });
+  // The analytics state lives above the section and survives the switch (R23).
+  const [analyticsState, setAnalyticsState] = useState<PhoneAnalyticsState | null>(null);
+  const [jiraError, setJiraError] = useState<string | null>(null);
+  const sectionScroll = useRef<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -80,7 +102,12 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
   const ws = isInjected ? injected : copyWs;
   // The day comes from the snapshot until the user chooses it explicitly; an
   // explicit choice is kept across the next snapshots (review #39).
-  const day: DateOnly = config.day ?? (isInjected ? ws?.asOfDay : copyAsOfDay ?? ws?.asOfDay) ?? '';
+  const snapshotDay: DateOnly =
+    (isInjected ? ws?.asOfDay : copyAsOfDay ?? ws?.asOfDay) ?? '';
+  const day: DateOnly = config.day ?? snapshotDay;
+  // The visible interval has its own anchor: moving the period does not change
+  // the chosen day and choosing a day inside the interval keeps the period (R16).
+  const anchor: DateOnly = config.anchor ?? day;
 
   useEffect(() => {
     mounted.current = true;
@@ -151,12 +178,18 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
             if (!mounted.current) return;
             if (result.ok) {
               const next = result.value.copy;
-              setCopyWs(next.payload && typeof next.payload === 'object' ? (next.payload as Workspace) : null);
-              setCopyAsOfDay(next.asOfDay ?? null);
+              if (result.value.changed && next) {
+                setCopyWs(next.payload && typeof next.payload === 'object' ? (next.payload as Workspace) : null);
+                setCopyAsOfDay(next.asOfDay ?? null);
+                setSyncNotice(`Копия обновлена, ревизия ${result.value.rev}`);
+              } else {
+                // The version did not change: the shown copy stays and no
+                // body of the snapshot was transferred (R25).
+                setSyncNotice(`Изменений нет, ревизия ${result.value.rev}`);
+              }
               setRealLastSuccess(result.value.lastSuccessAt);
               setPaired(true);
               setNeedGenerationConfirm(false);
-              setSyncNotice(`Копия обновлена, ревизия ${result.value.rev}`);
               setSyncError(null);
             } else {
               setSyncNotice(null);
@@ -253,10 +286,28 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
 
   const setDay = useCallback(
     (next: DateOnly) => {
-      persistConfig({ day: next });
+      persistConfig({ day: next, anchor });
     },
-    [persistConfig],
+    [anchor, persistConfig],
   );
+
+  const pickEmployeeDay = useCallback(
+    (employeeId: string, next: DateOnly) => {
+      persistConfig({ employeeId, day: next, anchor });
+    },
+    [anchor, persistConfig],
+  );
+
+  const shiftPeriod = useCallback(
+    (direction: -1 | 1) => {
+      persistConfig({ anchor: stepAnchor(config.view, anchor, direction) });
+    },
+    [anchor, config.view, persistConfig],
+  );
+
+  const goSnapshotDay = useCallback(() => {
+    persistConfig({ day: snapshotDay, anchor: snapshotDay });
+  }, [persistConfig, snapshotDay]);
 
   const setEmployee = useCallback(
     (employeeId: string) => {
@@ -270,6 +321,66 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
       persistConfig({ theme });
     },
     [persistConfig],
+  );
+
+  const openTask = useCallback(
+    (taskId: string) => {
+      if (typeof window !== 'undefined') sectionScroll.current[section] = window.scrollY;
+      setJiraError(null);
+      setOpenTaskId(taskId);
+    },
+    [section],
+  );
+
+  const closeTask = useCallback(() => {
+    setJiraError(null);
+    setOpenTaskId(null);
+  }, []);
+
+  const goSection = useCallback(
+    (next: PhoneSection) => {
+      if (!openTaskId && typeof window !== 'undefined') {
+        sectionScroll.current[section] = window.scrollY;
+      }
+      setJiraError(null);
+      setOpenTaskId(null);
+      setSection(next);
+    },
+    [openTaskId, section],
+  );
+
+  // The new section is shown at its saved position; an opened card starts at
+  // the top of the screen (R21).
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+    const target = openTaskId ? 0 : sectionScroll.current[section] ?? 0;
+    if (target === window.scrollY) return;
+    try {
+      window.scrollTo(0, target);
+    } catch {
+      // The scroll is not available in the environment of the test.
+    }
+  }, [openTaskId, section]);
+
+  const openJira = useCallback(
+    (key: string) => {
+      setJiraError(null);
+      const run = isInjected
+        ? openJiraIssue(ws?.settings?.jiraBaseUrl ?? '', key)
+        : phoneBridge.openJiraIssue(key);
+      void run
+        .then((result) => {
+          if (!mounted.current) return;
+          if (!result.ok) setJiraError(result.error.message);
+        })
+        .catch((e) => {
+          if (!mounted.current) return;
+          setJiraError(
+            e instanceof Error ? e.message : 'Не удалось открыть ссылку в браузере',
+          );
+        });
+    },
+    [isInjected, phoneBridge, ws],
   );
 
   const refreshInjected = useCallback(async () => {
@@ -382,10 +493,7 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
     );
   }
 
-  const from = mondayOf(day);
-  const to = addDays(from, 6);
-  const baseFrom = addDays(from, -7);
-  const baseTo = addDays(to, -7);
+  const effectiveAnalytics = analyticsState ?? phoneAnalyticsDefault(day);
 
   return (
     <main className="phone-root" data-testid="phone-root">
@@ -436,7 +544,13 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
       ) : null}
 
       {openTaskId ? (
-        <PhoneTaskReader ws={ws} taskId={openTaskId} onClose={() => setOpenTaskId(null)} />
+        <PhoneTaskReader
+          ws={ws}
+          taskId={openTaskId}
+          onClose={closeTask}
+          onOpenJira={openJira}
+          jiraError={jiraError}
+        />
       ) : (
         <>
           {section === 'plan' ? (
@@ -444,17 +558,35 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
               ws={ws}
               view={config.view}
               day={day}
+              anchor={anchor}
+              snapshotDay={snapshotDay}
               employeeId={config.employeeId}
               onViewChange={setView}
               onDayChange={setDay}
+              onPickDay={pickEmployeeDay}
+              onShiftPeriod={shiftPeriod}
+              onToday={goSnapshotDay}
               onEmployeeChange={setEmployee}
-              onOpenTask={setOpenTaskId}
+              onOpenTask={openTask}
             />
           ) : null}
-          {section === 'tasks' ? <PhoneTasks ws={ws} onOpenTask={setOpenTaskId} /> : null}
+          {section === 'tasks' ? (
+            <PhoneTasks
+              ws={ws}
+              search={tasksSearch}
+              onSearchChange={setTasksSearch}
+              filters={registerFilters}
+              onFiltersChange={setRegisterFilters}
+              onOpenTask={openTask}
+            />
+          ) : null}
           {section === 'team' ? <PhoneTeam ws={ws} day={day} /> : null}
           {section === 'analytics' ? (
-            <PhoneAnalytics ws={ws} from={from} to={to} baseFrom={baseFrom} baseTo={baseTo} />
+            <PhoneAnalytics
+              ws={ws}
+              state={effectiveAnalytics}
+              onChange={setAnalyticsState}
+            />
           ) : null}
           {section === 'more' ? (
             <PhoneMore
@@ -463,6 +595,7 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
               theme={config.theme}
               onThemeChange={setTheme}
               onRefresh={() => void refreshMain()}
+              onPairAgain={!isInjected && paired ? () => setScreen('pair') : undefined}
               busy={busy}
             />
           ) : null}
@@ -477,7 +610,7 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
             className={`phone-nav-item${item.id === section ? ' is-active' : ''}`}
             aria-current={item.id === section ? 'page' : undefined}
             data-testid={`phone-nav-${item.id}`}
-            onClick={() => setSection(item.id)}
+            onClick={() => goSection(item.id)}
           >
             {item.label}
           </button>
@@ -485,10 +618,4 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
       </nav>
     </main>
   );
-}
-
-function addDays(day: DateOnly, offset: number): DateOnly {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
 }

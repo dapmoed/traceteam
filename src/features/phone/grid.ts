@@ -37,12 +37,33 @@ export function daysOf(from: DateOnly, to: DateOnly): DateOnly[] {
   return days;
 }
 
+/** Monday = 0 … Sunday = 6. */
+export function weekdayIndex(day: DateOnly): number {
+  return (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+}
+
+/** The date shifted by the number of calendar days. */
+export function shiftDays(day: DateOnly, offset: number): DateOnly {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Shifts the day by whole months, clamping the day to the length of the month. */
+export function shiftMonths(day: DateOnly, months: number): DateOnly {
+  const date = new Date(`${day}T00:00:00Z`);
+  const dateOfMonth = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(dateOfMonth, last))).toISOString().slice(0, 10);
+}
+
 /** The monday of the week of the day. */
 export function mondayOf(day: DateOnly): DateOnly {
-  const date = new Date(`${day}T00:00:00Z`);
-  const weekday = (date.getUTCDay() + 6) % 7;
-  date.setUTCDate(date.getUTCDate() - weekday);
-  return date.toISOString().slice(0, 10);
+  return shiftDays(day, -weekdayIndex(day));
 }
 
 /** The bars of the plan of the range. */
@@ -134,16 +155,45 @@ export const VIEW_LABELS: Record<PhoneView, string> = {
   employee: 'Сотрудник',
 };
 
-/** The range of the two months view around the day. */
-export function twoMonthsRange(day: DateOnly): { from: DateOnly; to: DateOnly } {
-  const date = new Date(`${day}T00:00:00Z`);
-  const from = new Date(date.getTime());
-  from.setUTCDate(1);
-  from.setUTCMonth(from.getUTCMonth() - 1);
-  const to = new Date(from.getTime());
-  to.setUTCMonth(to.getUTCMonth() + 2);
-  to.setUTCDate(0);
-  return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10) };
+const MONTHS_GEN = [
+  'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+];
+
+const MONTHS_NOM = [
+  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
+];
+
+/** The first day of the month of the day. */
+export function monthStartOf(day: DateOnly): DateOnly {
+  return `${day.slice(0, 7)}-01`;
+}
+
+/** The last day of the month of the day. */
+export function monthEndOf(day: DateOnly): DateOnly {
+  const [year, month] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+/** The two months of the view around the anchor: the previous one and the anchor's one. */
+export function monthsOf(anchor: DateOnly): [DateOnly, DateOnly] {
+  const current = monthStartOf(anchor);
+  return [shiftMonths(current, -1), current];
+}
+
+/**
+ * The range of the two months view around the anchor: whole Monday-to-Sunday
+ * weeks that cover the previous and the anchor month (R18). The first week
+ * starts on the first Monday inside the first month, so the week labels are
+ * always Mondays and match the day columns.
+ */
+export function twoMonthsRange(anchor: DateOnly): { from: DateOnly; to: DateOnly } {
+  const [firstMonth, secondMonth] = monthsOf(anchor);
+  const from = shiftDays(firstMonth, (7 - weekdayIndex(firstMonth)) % 7);
+  const last = monthEndOf(secondMonth);
+  const to = shiftDays(last, 6 - weekdayIndex(last));
+  return { from, to };
 }
 
 /** The days of the two months view, grouped by the weeks. */
@@ -157,22 +207,92 @@ export function weeksOf(days: DateOnly[]): DateOnly[][] {
   return weeks;
 }
 
+/** The cells of one month calendar: leading and trailing empty cells complete the weeks. */
+export function monthGrid(monthDay: DateOnly): Array<DateOnly | null> {
+  const first = monthStartOf(monthDay);
+  const last = monthEndOf(first);
+  const cells: Array<DateOnly | null> = [];
+  for (let index = 0; index < weekdayIndex(first); index += 1) cells.push(null);
+  for (const day of daysOf(first, last)) cells.push(day);
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
 /** The name of the weekday in the short form. */
 export const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 export function weekdayOf(day: DateOnly): string {
-  const index = (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
-  return WEEKDAYS[index];
+  return WEEKDAYS[weekdayIndex(day)];
 }
 
 /** The month of the day for the header. */
 export function monthLabel(day: DateOnly): string {
   const date = new Date(`${day}T00:00:00Z`);
-  const months = [
-    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
-  ];
-  return `${date.getUTCDate()} ${months[date.getUTCMonth()]}`;
+  return `${date.getUTCDate()} ${MONTHS_GEN[date.getUTCMonth()]}`;
+}
+
+/** The full date for the accessible label of a week: "2 ноября 2026". */
+export function fullDateLabel(day: DateOnly): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  return `${date.getUTCDate()} ${MONTHS_GEN[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/** The name of the month with the year: "Ноябрь 2026". */
+export function monthTitle(day: DateOnly): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  return `${MONTHS_NOM[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/** The period of the view for the header and its arrows (R16). */
+export function periodLabel(view: PhoneView, anchor: DateOnly): string {
+  if (view === 'week') {
+    const from = mondayOf(anchor);
+    const to = shiftDays(from, 6);
+    const [fromYear, fromMonth, fromDay] = from.split('-').map(Number);
+    const [toYear, toMonth, toDay] = to.split('-').map(Number);
+    if (fromYear === toYear && fromMonth === toMonth) {
+      return `${fromDay}–${toDay} ${MONTHS_GEN[toMonth - 1]} ${toYear}`;
+    }
+    if (fromYear === toYear) {
+      return `${fromDay} ${MONTHS_GEN[fromMonth - 1]} – ${toDay} ${MONTHS_GEN[toMonth - 1]} ${toYear}`;
+    }
+    return `${fromDay} ${MONTHS_GEN[fromMonth - 1]} ${fromYear} – ${toDay} ${MONTHS_GEN[toMonth - 1]} ${toYear}`;
+  }
+  const [first, second] = monthsOf(anchor);
+  const [firstYear, firstMonth] = first.split('-').map(Number);
+  const [secondYear, secondMonth] = second.split('-').map(Number);
+  const firstName = MONTHS_NOM[firstMonth - 1];
+  const secondName = MONTHS_NOM[secondMonth - 1].toLowerCase();
+  return firstYear === secondYear
+    ? `${firstName} — ${secondName} ${secondYear}`
+    : `${firstName} ${firstYear} — ${secondName} ${secondYear}`;
+}
+
+/** The anchor of the visible interval moved one step of the view forward or back. */
+export function stepAnchor(view: PhoneView, anchor: DateOnly, direction: -1 | 1): DateOnly {
+  return view === 'week' ? shiftDays(anchor, direction * 7) : shiftMonths(anchor, direction);
+}
+
+/** The number of lanes of the bars of one row. */
+export function lanesOf(bars: PhoneBar[]): number {
+  return bars.length === 0 ? 1 : Math.max(1, ...bars.map((bar) => bar.row + 1));
+}
+
+/** The month segments of the week-aligned two months view. */
+export function monthSegments(weeks: DateOnly[][]): Array<{ key: string; label: string; weeks: number }> {
+  const segments: Array<{ key: string; label: string; weeks: number }> = [];
+  for (const week of weeks) {
+    const monday = week[0];
+    if (!monday) continue;
+    const key = monday.slice(0, 7);
+    const last = segments[segments.length - 1];
+    if (last && last.key === key) {
+      last.weeks += 1;
+    } else {
+      segments.push({ key, label: monthTitle(monday), weeks: 1 });
+    }
+  }
+  return segments;
 }
 
 /** The bars of one employee for the calendar of the months. */

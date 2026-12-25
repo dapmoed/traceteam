@@ -11,6 +11,11 @@ export interface FakeAdapterHooks {
   failRead?: (call: number) => { code: string; message: string } | null;
   /** Simulates a lost response after the change was committed (C4 retry). */
   loseResponse?: (call: number, input: ChangeSet) => { code: string; message: string; retryable?: boolean } | null;
+  /**
+   * Dev stand only (R10): mirrors the native day sync on read, so the workspace
+   * day and revision move when the local day changes.
+   */
+  syncDay?: () => string | null;
 }
 
 export function applyWritesToWorkspace(ws: Workspace, input: ChangeSet): Workspace {
@@ -260,6 +265,10 @@ export function createFakeAdapter(initial: Workspace, hooks: FakeAdapterHooks = 
       readCall++;
       const f = hooks.failRead?.(readCall);
       if (f) return err(f);
+      const syncedDay = hooks.syncDay?.();
+      if (syncedDay && syncedDay !== ws.asOfDay) {
+        ws = { ...ws, asOfDay: syncedDay, rev: ws.rev + 1 };
+      }
       return ok(cloneWs(ws));
     },
     async applyChanges(input: ChangeSet): Promise<Result<ApplyChangesResult>> {

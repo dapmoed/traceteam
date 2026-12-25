@@ -3,6 +3,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import type { DateOnly, ID, Workspace } from '../../domain/model';
 import { isDateOnly } from '../../domain/model';
 import { effectiveCalendar, workingDays } from '../../domain/calendar';
+import { OperationGate } from '../../application/store';
+import type { Command } from '../../application/contracts';
 import { type CreateDispatch } from './QuickCreate';
 import './create.css';
 
@@ -66,6 +68,7 @@ export function RangeCreate({ ws, dispatch, initial, onCreated, onCancel }: Rang
   const [workTypeId, setWorkTypeId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gate] = useState(() => new OperationGate());
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -90,7 +93,7 @@ export function RangeCreate({ ws, dispatch, initial, onCreated, onCancel }: Rang
       return;
     }
     setBusy(true);
-    const res = await dispatch({
+    const command: Command = {
       type: 'createTaskTree',
       input: {
         title: cleanTitle,
@@ -100,12 +103,16 @@ export function RangeCreate({ ws, dispatch, initial, onCreated, onCancel }: Rang
         requestedDays: parsedDays,
         placement: { employeeId, start },
       },
-    });
+    };
+    const operationId = gate.begin(JSON.stringify(command));
+    const res = await dispatch(command, { context: { operationId } });
     setBusy(false);
     if (!res.ok) {
+      gate.failed(operationId, res.error.code);
       setError(res.error.message);
       return;
     }
+    gate.done(operationId);
     setError(null);
     onCreated?.();
   };

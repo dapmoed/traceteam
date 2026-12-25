@@ -24,8 +24,12 @@ pub struct ServiceStatus {
     pub devices: usize,
     /// The revision of the data that the service serves now.
     pub rev: i64,
-    /// The moment of the last successful exchange, in seconds since the epoch.
+    /// The moment of the last successful exchange confirmed by a device.
     pub last_success_at: Option<u64>,
+    /// The moment of the last authenticated data request (not a delivery).
+    pub last_request_at: Option<u64>,
+    /// The revision that a paired device confirmed after a publication.
+    pub confirmed_rev: Option<i64>,
     /// The number of the devices that are connected now.
     pub active_clients: u64,
 }
@@ -100,7 +104,9 @@ impl SyncService {
             server_name: Some(state.server_name().to_string()),
             devices: state.devices().len(),
             rev: state.rev(),
-            last_success_at: self.last_success(),
+            last_success_at: state.last_success_at().or_else(|| self.last_success()),
+            last_request_at: state.last_request_at(),
+            confirmed_rev: state.confirmed_rev(),
             active_clients: self.active_clients(),
         }
     }

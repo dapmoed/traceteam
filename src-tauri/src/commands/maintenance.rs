@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::commands::dto::AppErrorDto;
 use crate::commands::workspace::AppState;
 use crate::db::backup::{
-    list_backups, missed_backup_pending, run_daily_backup, run_manual_backup, BackupKind,
+    current_dataset_id, file_fingerprint, list_backups_for_dataset, missed_backup_pending,
+    run_daily_backup, run_manual_backup, BackupKind,
 };
 use crate::db::restore::{
-    read_identity, restore_database_with_day, verify_restore_source, RestoreOutcome,
+    read_identity, restore_database_checked, verify_restore_source, RestoreOutcome,
 };
 use rusqlite::Connection;
 
@@ -35,6 +36,8 @@ pub struct BackupEntryDto {
     pub kind: String,
     pub size: u64,
     pub path: String,
+    /// The copy belongs to the current dataset and is safe to rotate (R01).
+    pub owned: bool,
 }
 
 /// The state of the copies of the database.
@@ -43,6 +46,9 @@ pub struct BackupEntryDto {
 pub struct BackupStatusDto {
     pub folder: String,
     pub keep: usize,
+    /// The dataset of the live database: the scheduler binds its confirmation
+    /// to the set, the folder and the actual file (R04).
+    pub dataset_id: String,
     pub copies: Vec<BackupEntryDto>,
     /// The copy of the day is missing: the application was closed.
     pub missed: bool,
@@ -66,6 +72,10 @@ pub struct MaintenanceResultDto {
 pub struct VerifyResultDto {
     pub ok: bool,
     pub message: String,
+    /// SHA-256 of the checked contents; the restore confirms this version (R06).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub path: String,
 }
 
 fn kind_name(kind: BackupKind) -> &'static str {
@@ -77,16 +87,21 @@ fn kind_name(kind: BackupKind) -> &'static str {
     }
 }
 
-fn entries_of(dir: &Path) -> Vec<BackupEntryDto> {
-    list_backups(dir)
+fn entries_of(dir: &Path, dataset_id: Option<&str>) -> Vec<BackupEntryDto> {
+    list_backups_for_dataset(dir, dataset_id)
         .into_iter()
         .map(|entry| BackupEntryDto {
             name: entry.name,
             kind: kind_name(entry.kind).to_string(),
             size: entry.size,
             path: entry.path.to_string_lossy().to_string(),
+            owned: entry.owned,
         })
         .collect()
+}
+
+fn dataset_of(conn: &Connection) -> Result<String, AppErrorDto> {
+    current_dataset_id(conn).map_err(|e| err("DB_ERROR", e.0))
 }
 
 /// The default folder of the copies: next to the database.
@@ -137,13 +152,24 @@ pub async fn backup_status(
     keep: usize,
     today: String,
 ) -> Result<BackupStatusDto, AppErrorDto> {
+    let db = std::sync::Arc::clone(&state.db);
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let dir = resolve_backup_folder(&db_path, folder)?;
+        let dataset_id = {
+            let guard = db
+                .lock()
+                .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
+            let conn = guard
+                .as_ref()
+                .ok_or_else(|| err("DB_CLOSED", "База данных закрыта на обслуживание".into()))?;
+            dataset_of(conn)?
+        };
         Ok(BackupStatusDto {
             folder: dir.to_string_lossy().to_string(),
             keep,
-            copies: entries_of(&dir),
+            copies: entries_of(&dir, Some(&dataset_id)),
+            dataset_id,
             missed: missed_backup_pending(&dir, &today),
             encrypted: false,
         })
@@ -174,6 +200,7 @@ pub async fn run_backup(
         let conn = guard
             .as_ref()
             .ok_or_else(|| err("DB_CLOSED", "База данных закрыта на обслуживание".into()))?;
+        let dataset_id = dataset_of(conn)?;
         let entry = if manual {
             run_manual_backup(conn, &dir, &stamp)
         } else {
@@ -183,7 +210,7 @@ pub async fn run_backup(
         Ok(MaintenanceResultDto {
             ok: true,
             message: format!("Копия создана: {}", entry.name),
-            copies: entries_of(&dir),
+            copies: entries_of(&dir, Some(&dataset_id)),
             generation_id: String::new(),
         })
     })
@@ -196,12 +223,40 @@ pub async fn run_backup(
 /// and run off the main thread (review #50).
 #[tauri::command]
 pub async fn verify_backup(source: String) -> Result<VerifyResultDto, AppErrorDto> {
-    tauri::async_runtime::spawn_blocking(move || match verify_restore_source(&PathBuf::from(source)) {
-        Ok(()) => VerifyResultDto {
-            ok: true,
-            message: "Копия проверена: целостность и версия схемы в порядке".into(),
-        },
-        Err(error) => VerifyResultDto { ok: false, message: error.0 },
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(source);
+        match verify_restore_source(&path) {
+            Ok(()) => {
+                let first = file_fingerprint(&path);
+                let second = file_fingerprint(&path);
+                match (first, second) {
+                    (Ok(first), Ok(second)) if first == second => VerifyResultDto {
+                        ok: true,
+                        message: "База восстановлена: копия проверена, обязательные данные на месте".into(),
+                        fingerprint: Some(first),
+                        path: path.to_string_lossy().to_string(),
+                    },
+                    (Ok(_), Ok(_)) => VerifyResultDto {
+                        ok: false,
+                        message: "Копия изменилась во время проверки. Проверьте её снова".into(),
+                        fingerprint: None,
+                        path: path.to_string_lossy().to_string(),
+                    },
+                    (Err(error), _) | (_, Err(error)) => VerifyResultDto {
+                        ok: false,
+                        message: error.0,
+                        fingerprint: None,
+                        path: path.to_string_lossy().to_string(),
+                    },
+                }
+            }
+            Err(error) => VerifyResultDto {
+                ok: false,
+                message: error.0,
+                fingerprint: None,
+                path: path.to_string_lossy().to_string(),
+            },
+        }
     })
     .await
     .map_err(|_| task_error())
@@ -227,6 +282,19 @@ pub fn restore_with_connection_at_day(
     source: &Path,
     as_of_day: Option<&str>,
 ) -> Result<RestoreOutcome, AppErrorDto> {
+    restore_with_connection_checked(slot, db_path, dir, source, as_of_day, None)
+}
+
+/// Restores the database and confirms the fingerprint of the copy selected by
+/// the user (R06). A changed file is refused before the replacement.
+pub fn restore_with_connection_checked(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    dir: &Path,
+    source: &Path,
+    as_of_day: Option<&str>,
+    expected_fingerprint: Option<&str>,
+) -> Result<RestoreOutcome, AppErrorDto> {
     let identity = {
         let conn = slot
             .as_ref()
@@ -235,10 +303,25 @@ pub fn restore_with_connection_at_day(
     };
     let closed = slot.take();
     drop(closed);
-    let outcome = restore_database_with_day(db_path, source, dir, &identity, as_of_day);
+    let outcome = restore_database_checked(db_path, source, dir, &identity, as_of_day, expected_fingerprint);
     // The connection is returned on every path, including a refused restore.
     match crate::db::open_connection(db_path) {
-        Ok(conn) => *slot = Some(conn),
+        Ok(conn) => {
+            // The full workspace is read after opening the replaced database.
+            if let Err(read_error) = crate::db::workspace::read_workspace(&conn) {
+                let prefix = if outcome.is_ok() {
+                    "Восстановление выполнено, но база не читается"
+                } else {
+                    "Откат восстановления не завершён: база не читается"
+                };
+                *slot = Some(conn);
+                return Err(err(
+                    "RESTORE_FAILED",
+                    format!("{prefix}: {}. Закройте и снова откройте приложение", read_error.message),
+                ));
+            }
+            *slot = Some(conn);
+        }
         Err(reopen_error) => {
             let prefix = if outcome.is_ok() {
                 "Восстановление выполнено, но база не открылась"
@@ -253,10 +336,18 @@ pub fn restore_with_connection_at_day(
     }
     match outcome {
         Ok(value) => Ok(value),
-        Err(e) => Err(err(
-            "RESTORE_FAILED",
-            format!("{} Прежняя база сохранена и открыта для работы", e.0),
-        )),
+        Err(e) => {
+            if e.0.contains("изменилась после проверки") {
+                Err(err("SOURCE_CHANGED", format!("{}. Проверьте копию и подтвердите восстановление снова", e.0)))
+            } else if e.0.contains("Откат восстановления не завершён") {
+                Err(err("RESTORE_FAILED", format!("{}. Закройте и снова откройте приложение", e.0)))
+            } else {
+                Err(err(
+                    "RESTORE_FAILED",
+                    format!("{} Прежняя база сохранена и открыта для работы", e.0),
+                ))
+            }
+        }
     }
 }
 
@@ -268,6 +359,7 @@ pub async fn restore_backup(
     state: tauri::State<'_, AppState>,
     folder: Option<String>,
     source: String,
+    expected_fingerprint: Option<String>,
 ) -> Result<MaintenanceResultDto, AppErrorDto> {
     let db = std::sync::Arc::clone(&state.db);
     let db_path = state.db_path.clone();
@@ -281,11 +373,19 @@ pub async fn restore_backup(
         let mut guard = db
             .lock()
             .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
-        let outcome = restore_with_connection_at_day(&mut guard, &db_path, &dir, &source, Some(&day))?;
+        let outcome = restore_with_connection_checked(
+            &mut guard,
+            &db_path,
+            &dir,
+            &source,
+            Some(&day),
+            expected_fingerprint.as_deref(),
+        )?;
+        let dataset_id = guard.as_ref().map(dataset_of).transpose()?;
         Ok(MaintenanceResultDto {
             ok: true,
             message: format!("База восстановлена из копии {}", source.display()),
-            copies: entries_of(&dir),
+            copies: entries_of(&dir, dataset_id.as_deref()),
             generation_id: outcome.generation_id,
         })
     })

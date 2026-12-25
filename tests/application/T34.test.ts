@@ -10,10 +10,14 @@ import { err, ok } from '../../src/application/contracts';
 import {
   BACKUP_SCHEDULER_KEY,
   backupStamp,
+  copyDate,
   dailyCopyName,
   loadBackupSchedulerState,
   manualCopyName,
   nextScheduledBackup,
+  pendingBackup,
+  rotationCount,
+  rotationPlan,
   runScheduledBackup,
   type BackupCopy,
   type BackupRunnerPort,
@@ -275,5 +279,211 @@ describe('T34 review the scheduled run', () => {
   it('T34 review the stamp of a copy uses the local day and local time', () => {
     const moment = new Date(2026, 11, 9, 9, 5, 7);
     expect(backupStamp('2026-12-09', moment)).toBe('2026-12-09T09-05-07');
+  });
+});
+
+describe('R01 / R03 copies of the dataset', () => {
+  it('R01 rotation ignores foreign and empty daily files and shows only own copies', () => {
+    const copies: BackupCopy[] = [
+      { ...copy(dailyCopyName('2026-12-01')), owned: false },
+      { ...copy(dailyCopyName('2026-12-02')), size: 0 },
+      copy(dailyCopyName('2026-12-03')),
+      copy(dailyCopyName('2026-12-04')),
+    ];
+    expect(rotationCount(copies, 1)).toBe(1);
+    expect(rotationPlan(copies, 1).map((item) => item.name)).toEqual([
+      'traceteam-2026-12-03.db',
+    ]);
+    // A foreign or empty file with the name of the day is not a confirmed copy.
+    expect(pendingBackup([{ ...copy(dailyCopyName(TODAY)), owned: false }], TODAY)).toEqual({
+      day: '2026-12-09',
+      catchUp: true,
+    });
+    expect(pendingBackup([{ ...copy(dailyCopyName(TODAY)), size: 0 }], TODAY)).toEqual({
+      day: '2026-12-09',
+      catchUp: true,
+    });
+  });
+
+  it('R03 readable dates of old and new unique copy names are preserved', () => {
+    expect(copyDate('traceteam-manual-2026-12-25-pre-update.db')).toBe('2026-12-25');
+    expect(copyDate('traceteam-manual-2026-12-25-pre-update-2.db')).toBe('2026-12-25');
+    expect(copyDate('traceteam-manual-2026-12-25T10-00-00.db')).toBe('2026-12-25 10:00');
+    expect(copyDate('traceteam-manual-2026-12-25T10-00-00-2.db')).toBe('2026-12-25 10:00');
+  });
+});
+
+describe('R04 scheduler bound to folder, dataset and actual file', () => {
+  function folderHarness() {
+    const folders: Record<string, BackupCopy[]> = { '/A': [], '/B': [] };
+    const hooks = { statusCalls: 0, runCalls: 0, corruptResult: false, wrongPath: false };
+    const dataset = { id: 'dataset-1', folder: '/A' };
+    const port: BackupRunnerPort = {
+      async status(folder) {
+        hooks.statusCalls += 1;
+        const key = folder ?? dataset.folder;
+        return ok({
+          folder: key,
+          keep: 30,
+          datasetId: dataset.id,
+          copies: (folders[key] ?? []).slice(),
+          missed: false,
+          encrypted: false,
+        });
+      },
+      async run(folder, _keep, day) {
+        hooks.runCalls += 1;
+        const key = folder ?? dataset.folder;
+        const name = dailyCopyName(day);
+        const path = hooks.wrongPath ? `/other/${name}` : `${key}/${name}`;
+        const created: BackupCopy = { name, kind: 'daily', size: 2048, path, owned: true };
+        if (!hooks.corruptResult) {
+          folders[key] = [created, ...(folders[key] ?? []).filter((item) => item.name !== name)];
+        }
+        return ok({
+          ok: true,
+          message: `Копия создана: ${name}`,
+          copies: hooks.corruptResult ? [] : (folders[key] ?? []).slice(),
+          generationId: 'g',
+        });
+      },
+    };
+    return { port, folders, hooks, dataset };
+  }
+
+  it('R04 a new folder gets its copy on the same day and keeps the old folder unchanged', async () => {
+    const storage = memoryStorage();
+    const { port, folders, hooks } = folderHarness();
+    const first = await runScheduledBackup(port, {
+      folder: '/A',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(first.status).toBe('created');
+    expect(folders['/A']).toHaveLength(1);
+    const second = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(second.status).toBe('created');
+    expect(second.day).toBe('2026-12-09');
+    expect(second.catchUp).toBe(true);
+    expect(folders['/B']).toHaveLength(1);
+    expect(hooks.runCalls).toBe(2);
+    const state = loadBackupSchedulerState(storage);
+    expect(state.lastFolder).toBe('/B');
+    expect(state.lastCopyName).toBe(dailyCopyName('2026-12-09'));
+    expect(state.lastCopyDay).toBe('2026-12-09');
+    expect(state.lastCatchUp).toBe(true);
+    // A repeated event in B does not make a second copy and the deleted file is restored.
+    const third = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(third.status).toBe('skipped');
+    expect(hooks.runCalls).toBe(2);
+    folders['/B'] = [];
+    const restored = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(restored.status).toBe('created');
+    expect(hooks.runCalls).toBe(3);
+    expect(folders['/B']).toHaveLength(1);
+  });
+
+  it('R04 a changed dataset is a new set and a missing native result is not success', async () => {
+    const storage = memoryStorage();
+    const { port, folders, hooks, dataset } = folderHarness();
+    const first = await runScheduledBackup(port, {
+      folder: '/A',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(first.status).toBe('created');
+    expect(loadBackupSchedulerState(storage).lastDatasetId).toBe('dataset-1');
+    dataset.id = 'dataset-2';
+    folders['/A'] = [];
+    const second = await runScheduledBackup(port, {
+      folder: '/A',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage,
+    });
+    expect(second.status).toBe('created');
+    expect(loadBackupSchedulerState(storage).lastDatasetId).toBe('dataset-2');
+
+    // The native write reports success but the copy is not in the returned list.
+    folders['/A'] = [];
+    hooks.corruptResult = true;
+    const storage2 = memoryStorage();
+    const failed = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage: storage2,
+    });
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('не подтверждена');
+    expect(loadBackupSchedulerState(storage2).lastRunDay).toBeNull();
+    // A copy reported outside the resolved folder is not confirmed either.
+    hooks.corruptResult = false;
+    hooks.wrongPath = true;
+    const wrong = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage: storage2,
+    });
+    expect(wrong.status).toBe('failed');
+    expect(loadBackupSchedulerState(storage2).lastRunDay).toBeNull();
+    // After the native side works again the same day is retried.
+    hooks.wrongPath = false;
+    folders['/B'] = [];
+    const retry = await runScheduledBackup(port, {
+      folder: '/B',
+      keep: 30,
+      today: TODAY,
+      schedule: 'daily',
+      storage: storage2,
+    });
+    expect(retry.status).toBe('created');
+    expect(loadBackupSchedulerState(storage2).lastRunDay).toBe(TODAY);
+  });
+
+  it('R04 parallel focus and timer events make one copy only', async () => {
+    const storage = memoryStorage();
+    const { port, folders, hooks } = folderHarness();
+    const slow: BackupRunnerPort = {
+      ...port,
+      async status(folder, keep, today) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return port.status(folder, keep, today);
+      },
+    };
+    const results = await Promise.all([
+      runScheduledBackup(slow, { folder: '/A', keep: 30, today: TODAY, schedule: 'daily', storage }),
+      runScheduledBackup(slow, { folder: '/A', keep: 30, today: TODAY, schedule: 'daily', storage }),
+    ]);
+    expect(hooks.runCalls).toBe(1);
+    expect(results.filter((item) => item.status === 'created')).toHaveLength(1);
+    expect(results.filter((item) => item.status === 'skipped')).toHaveLength(1);
+    expect(folders['/A']).toHaveLength(1);
   });
 });

@@ -8,7 +8,8 @@
 .an-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 .an-period { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .an-period-label { font-size: var(--fs-base); font-weight: 600; min-width: 160px; text-align: center; }
-.an-period-error { font-size: var(--fs-sm); color: #e08a3c; flex-basis: 100%; }
+.an-period-error { font-size: var(--fs-base); color: var(--danger); font-weight: 600; flex-basis: 100%; }
+.an-period-format { font-size: var(--fs-sm); color: var(--text-muted); flex-basis: 100%; }
 .an-block-period { margin: 0 0 6px; font-size: var(--fs-sm); }
 .an-date {
   border: 1px solid var(--border); background: var(--bg-panel); border-radius: var(--radius-sm);

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Workspace } from '../../domain/model';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { MeetingSnapshot } from '../../application/meetingSnapshot';
+import { meetingDateOf } from '../../application/meeting';
 import { MeetingNotes } from './MeetingNotes';
 
 export interface MeetingHistoryProps {
@@ -44,7 +45,7 @@ export function MeetingHistory({ ws }: MeetingHistoryProps) {
                 data-testid={`meeting-history-${meeting.id}`}
                 onClick={() => setOpenId(meeting.id)}
               >
-                {formatRu(meeting.startedAt.slice(0, 10))}
+                {formatRu(meetingDateOf(meeting, meeting.startedAt.slice(0, 10)))}
                 {meeting.endedAt ? ' · завершена' : ' · в работе'}
               </button>
             </li>

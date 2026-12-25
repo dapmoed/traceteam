@@ -132,3 +132,61 @@ test('T22 review keeps the title editor on a validation error and clears the opt
   await expect(renamed.locator('.register-key')).toHaveText('');
   await expect(page.getByTestId('register-footer-saved')).toHaveText('Изменения сохранены');
 });
+
+test('R24 the register search hint fits the field at 1024 and 1440 in both themes and locales', async ({
+  browser,
+}) => {
+  const errors: string[] = [];
+  for (const locale of ['ru-RU', 'en-US']) {
+    const context = await browser.newContext({
+      viewport: { width: 1024, height: 640 },
+      locale,
+    });
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/');
+    await page.getByTestId('nav-register').click();
+    await expect(page.getByTestId('register-screen')).toBeVisible();
+    // The details panel is open by default as on the screenshot of the review.
+    await expect(page.getByTestId('register-details')).toBeVisible();
+    await expect(page.getByTestId('register-search')).toHaveAttribute(
+      'placeholder',
+      'Поиск по ключу или названию',
+    );
+    for (const size of [
+      { width: 1024, height: 640 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(size);
+      for (const theme of ['light', 'dark']) {
+        if ((await page.locator('html').getAttribute('data-theme')) !== theme) {
+          await page.getByTestId('theme-toggle').click();
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        }
+        const metrics = await page.getByTestId('register-search').evaluate((element) => {
+          const input = element as HTMLInputElement;
+          const style = getComputedStyle(input);
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d')!;
+          ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const textWidth = ctx.measureText(input.placeholder).width;
+          const contentWidth =
+            input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          const box = input.getBoundingClientRect();
+          return { textWidth, contentWidth, boxWidth: box.width };
+        });
+        // The full hint fits without being cut off in both themes and sizes.
+        expect(metrics.textWidth).toBeLessThanOrEqual(metrics.contentWidth);
+        expect(metrics.boxWidth).toBeGreaterThanOrEqual(220);
+        await expect(page.getByTestId('register-search')).toBeVisible();
+      }
+    }
+    await page.setViewportSize({ width: 1024, height: 640 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+    await context.close();
+  }
+  expect(errors).toEqual([]);
+});

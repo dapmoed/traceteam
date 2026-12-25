@@ -233,12 +233,53 @@ fn of_resolved(info: &mdns_sd::ResolvedService) -> Option<DiscoveredService> {
         .get_property_val_str("serverId")
         .map(|value| value.to_string())
         .filter(|value| !value.is_empty());
+    // Prefer the IPv4 address from the answer: the phone connects to the
+    // address of the transport, while the trust is the pinned certificate of
+    // the computer (the host name is only the name of the announcement).
+    let ipv4 = info
+        .addresses
+        .iter()
+        .filter_map(|address| match address.to_ip_addr() {
+            IpAddr::V4(value) => Some(value.to_string()),
+            IpAddr::V6(_) => None,
+        })
+        .next();
     Some(DiscoveredService {
         instance: info.fullname.clone(),
-        host: info.host.trim_end_matches('.').to_string(),
+        host: ipv4.unwrap_or_else(|| info.host.trim_end_matches('.').to_string()),
         port,
         server_id,
     })
+}
+
+/// Finds the announced service of the trusted computer by its server
+/// identifier. The search stops as soon as the matching service is resolved
+/// and returns `None` when the search is unavailable or the computer is not
+/// found in time (R13).
+pub fn find_service(server_id: &str, timeout_ms: u64) -> Option<DiscoveredService> {
+    let daemon = ServiceDaemon::new().ok()?;
+    let receiver = daemon.browse(SERVICE_TYPE).ok()?;
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let mut found = None;
+    while Instant::now() < deadline {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(ServiceEvent::ServiceResolved(info)) => {
+                if let Some(service) = of_resolved(&info) {
+                    if service.server_id.as_deref() == Some(server_id) {
+                        found = Some(service);
+                        break;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => {
+                // A timeout is normal while the answer of the network is on
+                // the way: wait until the deadline, not only one interval.
+            }
+        }
+    }
+    let _ = daemon.shutdown();
+    found
 }
 
 #[cfg(test)]

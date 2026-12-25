@@ -1,6 +1,7 @@
 /** Daily meeting: two stages of one meeting, discussion marks and the second-stage filter (T27). */
-import type {
-  Absence,
+import {
+  isDateOnly,
+  type Absence,
   AbsenceType,
   Atomic,
   Composite,
@@ -15,6 +16,7 @@ import type {
   Task,
   Workspace,
 } from '../domain/model';
+import { localDateString } from '../platform/displayDate';
 import {
   buildAgenda,
   analystIds,
@@ -343,6 +345,23 @@ export function buildMeeting(ws: Workspace, date: DateOnly, previousEnd?: Instan
   };
 }
 
+/** Local calendar day of the meeting: the stored value or the local day of its start (R10). */
+export function meetingDateOf(
+  meeting: { date?: DateOnly | null; startedAt?: Instant | null } | null | undefined,
+  fallback: DateOnly,
+): DateOnly {
+  const explicit = meeting?.date;
+  if (typeof explicit === 'string' && isDateOnly(explicit)) return explicit;
+  const startedAt = meeting?.startedAt;
+  if (typeof startedAt === 'string' && startedAt) {
+    const instant = new Date(startedAt);
+    if (!Number.isNaN(instant.getTime())) return localDateString(instant);
+    const prefix = startedAt.slice(0, 10);
+    if (isDateOnly(prefix)) return prefix;
+  }
+  return fallback;
+}
+
 /** First-stage rows fixed at the meeting start, in the stored order. */
 export function storedAgendaIds(ws: Workspace, meetingId: ID): ID[] {
   return ws.agendaItems
@@ -362,7 +381,12 @@ export function storedAgendaIds(ws: Workspace, meetingId: ID): ID[] {
 export function refreshMeetingAgenda(ws: Workspace, meeting: Meeting): Meeting {
   const previousEnd = meeting.previousEnd ?? null;
   const fresh = buildAgenda(ws, meeting.date, previousEnd);
-  const agenda = refreshAgendaOrder(ws, fresh, storedAgendaIds(ws, meeting.id), meeting.date);
+  // A stored meeting has a fixed agenda even when its composition is empty:
+  // only a missing draft falls back to the fresh agenda (R09). Stored agenda
+  // rows also prove that the meeting was already started.
+  const order = storedAgendaIds(ws, meeting.id);
+  const stored = ws.meetings.some((item) => item.id === meeting.id) || order.length > 0;
+  const agenda = stored ? refreshAgendaOrder(ws, fresh, order, meeting.date) : fresh;
   return { ...meeting, agenda, previousEnd };
 }
 
@@ -372,7 +396,7 @@ function refreshAgendaOrder(
   order: ID[],
   date: DateOnly,
 ): Agenda {
-  if (order.length === 0) return fresh;
+  if (order.length === 0) return { today: date, blocks: [], count: 0 };
   const parents = new Map<ID, { leadId: ID | null; parent: AgendaParent }>();
   const standalone = new Map<ID, { leadId: ID | null; item: AgendaStandalone }>();
   for (const block of fresh.blocks) {

@@ -1,0 +1,95 @@
+#![allow(unused_imports)]
+//! T34 — copies of the database and the restore.
+//!
+//! The checks are made on the real files of the database: the copy is opened
+//! apart and read, the restore replaces the file of the database and the old
+//! WAL/SHM files do not stay next to the new one.
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use traceteam_lib::commands::maintenance::{default_backup_dir, resolve_backup_folder};
+use traceteam_lib::db::backup::{
+    classify, is_plain_sqlite_file, list_backups, missed_backup_pending, rotate_daily_copies,
+    run_daily_backup, run_manual_backup, verify_database_file, BackupKind,
+};
+use traceteam_lib::db::configure;
+use traceteam_lib::db::migrate::{apply_single_migration_for_tests, latest_version};
+use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
+use traceteam_lib::db::restore::{
+    read_identity, restore_database, restore_database_with_day, verify_restore_source,
+};
+
+const ROLE_ID: &str = "11111111-1111-4111-8111-000000000003";
+
+/// A fresh database with the schema and one employee.
+fn make_database(path: &Path) -> Connection {
+    let mut conn = Connection::open(path).unwrap();
+    let options = MigrateOptions::new("2026-12-07");
+    migrate_connection(&mut conn, Some(path), &options).unwrap();
+    conn.execute(
+        "INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+        rusqlite::params!["emp-1", ROLE_ID, "Сидоров Алексей", "#66C58B"],
+    )
+    .unwrap();
+    conn
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("traceteam-backup-{tag}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+#[test]
+fn incomplete() {
+    let dir = temp_dir("reviewdec25");
+    let db = dir.join("live.db");
+    let src = dir.join("incomplete.db");
+    let mut slot = Some(make_database(&db));
+    let c = make_database(&src);
+    c.execute("DELETE FROM workspace_settings", []).unwrap();
+    drop(c);
+    println!("verify {:?}", verify_restore_source(&src));
+    println!(
+        "restore {:?}",
+        traceteam_lib::commands::maintenance::restore_with_connection(&mut slot, &db, &dir, &src)
+    );
+    println!(
+        "read {:?}",
+        traceteam_lib::db::workspace::read_workspace(slot.as_ref().unwrap()).err()
+    );
+    drop(slot);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn rotation() {
+    let dir = temp_dir("reviewdec25rotation");
+    let db = dir.join("live.db");
+    let c = make_database(&db);
+    for name in ["traceteam-archive.db", "traceteam-000-personal.db"] {
+        std::fs::write(dir.join(name), "synthetic").unwrap();
+    }
+    let e = run_daily_backup(&c, &dir, 1, "2026-12-25").unwrap();
+    println!(
+        "daily size {} exists {} personal exists {}",
+        e.size,
+        e.path.exists(),
+        dir.join("traceteam-000-personal.db").exists()
+    );
+    let stamp = "2026-12-25-pre-update";
+    let m = run_manual_backup(&c, &dir, stamp).unwrap();
+    c.execute("UPDATE employees SET full_name='XYZ'", [])
+        .unwrap();
+    let n = run_manual_backup(&c, &dir, stamp).unwrap();
+    println!(
+        "same {} employee {}",
+        m.path == n.path,
+        Connection::open(m.path)
+            .unwrap()
+            .query_row("SELECT full_name FROM employees", [], |row| row
+                .get::<_, String>(0))
+            .unwrap()
+    );
+    drop(c);
+    std::fs::remove_dir_all(dir).unwrap();
+}

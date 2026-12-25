@@ -11,6 +11,7 @@ import type { Workspace } from '../domain/model';
 import type { Result } from '../application/contracts';
 import { err, ok } from '../application/contracts';
 import { normalizeSyncError, parseDeviceSummary, type DeviceSummary } from './iosSync';
+import { openIssue } from '../integrations/jiraLink';
 import { isTauriRuntime } from './runtime';
 import {
   validateSnapshot,
@@ -22,6 +23,10 @@ import {
 export const PHONE_COPY_KEY = 'traceteam.phone.copy';
 export const PHONE_CONFIG_KEY = 'traceteam.phone.config';
 export const PHONE_META_KEY = 'traceteam.phone.sync';
+/** The pointer to the active versioned pair of the copy (R15). */
+export const PHONE_ACTIVE_KEY = 'traceteam.phone.active';
+/** The prefix of the versioned pairs of the copy (R15). */
+export const PHONE_VERSION_PREFIX = 'traceteam.phone.version.';
 
 /** The local configuration of the phone: it never leaves the device. */
 export interface PhoneConfig {
@@ -31,11 +36,13 @@ export interface PhoneConfig {
   employeeId: string | null;
   /** The day that is shown in the plan. */
   day: string | null;
+  /** The anchor of the visible interval; it moves without changing the day (R16). */
+  anchor: string | null;
   theme: 'system' | 'light' | 'dark';
 }
 
 export function defaultPhoneConfig(): PhoneConfig {
-  return { view: 'twoMonths', employeeId: null, day: null, theme: 'system' };
+  return { view: 'twoMonths', employeeId: null, day: null, anchor: null, theme: 'system' };
 }
 
 function storage(): Storage | null {
@@ -46,10 +53,117 @@ function storage(): Storage | null {
   }
 }
 
-/** The copy that is stored on the phone. */
+interface ActivePointer {
+  version?: unknown;
+  lastSuccessAt?: unknown;
+  rev?: unknown;
+  generationId?: unknown;
+  asOfDay?: unknown;
+  serverId?: unknown;
+  datasetId?: unknown;
+  copyDigest?: unknown;
+}
+
+function readActivePointer(store: Storage): ActivePointer | null {
+  const raw = store.getItem(PHONE_ACTIVE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as ActivePointer) : null;
+  } catch {
+    return null;
+  }
+}
+
+function validVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9-]+$/.test(value);
+}
+
+/** A short stable digest of the stored text: it lets the reader notice a
+ * replaced or truncated pair without a cryptographic dependency. */
+function digestOf(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function versionCopyKey(version: string): string {
+  return `${PHONE_VERSION_PREFIX}${version}.copy`;
+}
+
+function versionMetaKey(version: string): string {
+  return `${PHONE_VERSION_PREFIX}${version}.meta`;
+}
+
+function readVersionedPair(
+  store: Storage,
+): { snapshot: SnapshotV1; meta: { lastSuccessAt: number; rev: number; generationId: string; asOfDay: string } } | null {
+  const pointer = readActivePointer(store);
+  if (!pointer || !validVersion(pointer.version)) return null;
+  const copyText = store.getItem(versionCopyKey(pointer.version));
+  const metaText = store.getItem(versionMetaKey(pointer.version));
+  if (copyText === null || metaText === null) return null;
+  try {
+    const snapshot = JSON.parse(copyText) as SnapshotV1;
+    const meta = JSON.parse(metaText) as {
+      lastSuccessAt?: unknown;
+      rev?: unknown;
+      generationId?: unknown;
+      asOfDay?: unknown;
+      serverId?: unknown;
+      datasetId?: unknown;
+      copyDigest?: unknown;
+    };
+    if (!snapshot || typeof snapshot !== 'object') return null;
+    if (typeof snapshot.rev !== 'number' || typeof snapshot.generationId !== 'string') return null;
+    if (
+      typeof meta.rev !== 'number' ||
+      typeof meta.generationId !== 'string' ||
+      typeof meta.asOfDay !== 'string' ||
+      typeof meta.lastSuccessAt !== 'number'
+    ) {
+      return null;
+    }
+    // The pair must describe one version and match the pointer and its
+    // digest: a damaged or replaced pair is not read as the active copy.
+    if (
+      meta.rev !== snapshot.rev ||
+      meta.generationId !== snapshot.generationId ||
+      meta.asOfDay !== snapshot.asOfDay
+    ) {
+      return null;
+    }
+    if (meta.copyDigest !== digestOf(copyText)) return null;
+    if (pointer.copyDigest !== meta.copyDigest) return null;
+    if (pointer.rev !== snapshot.rev || pointer.generationId !== snapshot.generationId) return null;
+    if (pointer.asOfDay !== snapshot.asOfDay) return null;
+    if (pointer.serverId !== undefined && meta.serverId !== pointer.serverId) return null;
+    if (pointer.datasetId !== undefined && meta.datasetId !== pointer.datasetId) return null;
+    return {
+      snapshot,
+      meta: {
+        lastSuccessAt: meta.lastSuccessAt,
+        rev: meta.rev,
+        generationId: meta.generationId,
+        asOfDay: meta.asOfDay,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The copy that is stored on the phone. The versioned pair is read first;
+ * the previous pair of two keys without the pointer stays readable (R15). */
 export function readCopy(): SnapshotV1 | null {
   const store = storage();
   if (!store) return null;
+  if (store.getItem(PHONE_ACTIVE_KEY) !== null) {
+    return readVersionedPair(store)?.snapshot ?? null;
+  }
   const raw = store.getItem(PHONE_COPY_KEY);
   if (!raw) return null;
   try {
@@ -68,9 +182,39 @@ export function readWorkspace(): Workspace | null {
   return payload && typeof payload === 'object' ? payload : null;
 }
 
+let versionCounter = 0;
+
+function newVersionId(): string {
+  versionCounter = (versionCounter + 1) % 1_000_000;
+  const random = Math.floor(Math.random() * 0xfffff)
+    .toString(36)
+    .padStart(4, '0');
+  return `${Date.now().toString(36)}-${versionCounter.toString(36)}-${random}`;
+}
+
+function pruneVersions(store: Storage, activeVersion: string, previousVersion: string | null): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(PHONE_VERSION_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) {
+      const rest = key.slice(PHONE_VERSION_PREFIX.length);
+      const version = rest.replace(/\.(copy|meta)$/, '');
+      if (version === activeVersion || version === previousVersion) continue;
+      store.removeItem(key);
+    }
+  } catch {
+    // The old versions are only cleaned up when the storage is available.
+  }
+}
+
 /**
- * Publishes the validated copy. The copy is written under a temporary name and
- * renamed only after the check: the previous copy survives a failure.
+ * Publishes the validated copy as a new version: the copy and its metadata
+ * are written and verified first, then the active pointer is switched (R15).
+ * The previous version stays in storage; a failure at any step keeps the
+ * pointer and the previous consistent pair intact.
  */
 export function publishCopy(
   input: unknown,
@@ -84,31 +228,83 @@ export function publishCopy(
   if (!store) {
     return err({ code: 'NO_STORAGE', message: 'Копия не сохраняется на этом устройстве', retryable: false });
   }
+  const copyText = JSON.stringify(snapshot);
+  const meta = {
+    lastSuccessAt: Math.floor(Date.now() / 1000),
+    rev: snapshot.rev,
+    generationId: snapshot.generationId,
+    asOfDay: snapshot.asOfDay,
+    serverId: snapshot.serverId,
+    datasetId: snapshot.datasetId,
+    copyDigest: digestOf(copyText),
+  };
+  const metaText = JSON.stringify(meta);
+  const version = newVersionId();
+  const copyKey = versionCopyKey(version);
+  const metaKey = versionMetaKey(version);
+  const previousPointer = readActivePointer(store);
+  const previousVersion = previousPointer && validVersion(previousPointer.version) ? previousPointer.version : null;
+  const cleanup = () => {
+    try {
+      store.removeItem(copyKey);
+      store.removeItem(metaKey);
+    } catch {
+      // Nothing else to clean up.
+    }
+  };
   try {
-    const temp = `${PHONE_COPY_KEY}.tmp`;
-    store.setItem(temp, JSON.stringify(snapshot));
-    store.setItem(PHONE_COPY_KEY, store.getItem(temp) ?? '');
-    store.removeItem(temp);
-    store.setItem(
-      PHONE_META_KEY,
-      JSON.stringify({
-        lastSuccessAt: Math.floor(Date.now() / 1000),
-        rev: snapshot.rev,
-        generationId: snapshot.generationId,
-        asOfDay: snapshot.asOfDay,
-      }),
-    );
+    store.setItem(copyKey, copyText);
+    store.setItem(metaKey, metaText);
+    // The prepared pair is read back and checked before the switch.
+    const storedCopy = store.getItem(copyKey);
+    const storedMeta = store.getItem(metaKey);
+    if (storedCopy !== copyText || storedMeta !== metaText) throw new Error('pair');
+    const parsedCopy = JSON.parse(storedCopy) as SnapshotV1;
+    const parsedMeta = JSON.parse(storedMeta) as {
+      rev?: unknown;
+      generationId?: unknown;
+      asOfDay?: unknown;
+      copyDigest?: unknown;
+    };
+    if (
+      parsedCopy.rev !== snapshot.rev ||
+      parsedCopy.generationId !== snapshot.generationId ||
+      parsedCopy.asOfDay !== snapshot.asOfDay ||
+      parsedMeta.rev !== snapshot.rev ||
+      parsedMeta.generationId !== snapshot.generationId ||
+      parsedMeta.asOfDay !== snapshot.asOfDay ||
+      parsedMeta.copyDigest !== meta.copyDigest
+    ) {
+      throw new Error('verify');
+    }
+    store.setItem(PHONE_ACTIVE_KEY, JSON.stringify({ version, ...meta }));
   } catch {
+    cleanup();
     return err({ code: 'COPY_FAILED', message: 'Копия не сохранена', retryable: true });
   }
+  pruneVersions(store, version, previousVersion);
   return { ok: true, value: snapshot };
 }
 
-/** Removes the local copy of the phone. */
+/** Removes the local copy of the phone: the pointer, the versioned pairs and
+ * the previous pair of keys. */
 export function clearCopy(): void {
   const store = storage();
-  store?.removeItem(PHONE_COPY_KEY);
-  store?.removeItem(PHONE_META_KEY);
+  if (!store) return;
+  try {
+    store.removeItem(PHONE_ACTIVE_KEY);
+    store.removeItem(PHONE_COPY_KEY);
+    store.removeItem(PHONE_META_KEY);
+    store.removeItem(`${PHONE_COPY_KEY}.tmp`);
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(PHONE_VERSION_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) store.removeItem(key);
+  } catch {
+    // The storage is unavailable: there is nothing to clear.
+  }
 }
 
 /** The local configuration of the phone. */
@@ -124,6 +320,7 @@ export function readConfig(): PhoneConfig {
       view: parsed.view === 'week' || parsed.view === 'employee' ? parsed.view : 'twoMonths',
       employeeId: typeof parsed.employeeId === 'string' ? parsed.employeeId : null,
       day: typeof parsed.day === 'string' ? parsed.day : null,
+      anchor: typeof parsed.anchor === 'string' ? parsed.anchor : null,
       theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : 'system',
     };
   } catch {
@@ -153,11 +350,16 @@ export interface PhoneStoredState {
   paired: boolean;
 }
 
-/** The result of the successful receipt of the copy on the phone. */
+/** The result of the successful receipt of the copy on the phone. `changed`
+ * separates the absence of changes (no body is downloaded and the copy is not
+ * rewritten) from a new copy; the copy is only present when it changed (R25). */
 export interface PhoneRefreshResult {
-  copy: SnapshotV1;
+  changed: boolean;
+  copy: SnapshotV1 | null;
   lastSuccessAt: number;
   rev: number;
+  generationId?: string | null;
+  asOfDay?: string | null;
 }
 
 /** The bridge of the phone: the native one on the device or the local one in
@@ -170,6 +372,8 @@ export interface PhoneBridge {
   refresh(acceptGeneration: boolean): Promise<Result<PhoneRefreshResult>>;
   pair(qr: string, expectedServerId?: string | null): Promise<Result<DeviceSummary>>;
   scanQr(): Promise<string | null>;
+  /** Opens a validated Jira issue of the stored copy without exposing the base URL (R22). */
+  openJiraIssue(key: string): Promise<Result<string>>;
 }
 
 type PhoneInvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -178,6 +382,7 @@ interface NativePhoneConfig {
   view?: unknown;
   employeeId?: unknown;
   day?: unknown;
+  anchor?: unknown;
   theme?: unknown;
 }
 
@@ -189,6 +394,7 @@ function parseConfigValue(raw: unknown): PhoneConfig {
     view: v.view === 'week' || v.view === 'employee' ? v.view : 'twoMonths',
     employeeId: typeof v.employeeId === 'string' ? v.employeeId : null,
     day: typeof v.day === 'string' ? v.day : null,
+    anchor: typeof v.anchor === 'string' ? v.anchor : null,
     theme: v.theme === 'light' || v.theme === 'dark' ? v.theme : 'system',
   };
 }
@@ -218,6 +424,16 @@ function readLocalMeta(): { lastSuccessAt: number | null } {
   const store = storage();
   if (!store) return { lastSuccessAt: null };
   try {
+    if (store.getItem(PHONE_ACTIVE_KEY) !== null) {
+      const pointer = readActivePointer(store);
+      if (!pointer || !validVersion(pointer.version)) return { lastSuccessAt: null };
+      const pair = readVersionedPair(store);
+      if (pair) return { lastSuccessAt: pair.meta.lastSuccessAt };
+      // A damaged active pair keeps the known receipt moment from the pointer.
+      return {
+        lastSuccessAt: typeof pointer.lastSuccessAt === 'number' ? pointer.lastSuccessAt : null,
+      };
+    }
     const parsed = JSON.parse(store.getItem(PHONE_META_KEY) ?? 'null') as { lastSuccessAt?: unknown } | null;
     const value = parsed && typeof parsed.lastSuccessAt === 'number' ? parsed.lastSuccessAt : null;
     return { lastSuccessAt: value };
@@ -344,11 +560,27 @@ export function createNativePhoneBridge(
           return err({ code: 'INVALID_RESPONSE', message: 'Некорректный ответ приложения', retryable: false });
         }
         const v = raw as Record<string, unknown>;
-        const copy = parseSnapshotJson(v.copyJson);
-        if (!copy || typeof v.lastSuccessAt !== 'number') {
+        if (typeof v.lastSuccessAt !== 'number' || typeof v.rev !== 'number') {
           return err({ code: 'INVALID_RESPONSE', message: 'Некорректный ответ приложения', retryable: false });
         }
-        return ok({ copy, lastSuccessAt: v.lastSuccessAt, rev: copy.rev });
+        const generationId = typeof v.generationId === 'string' ? v.generationId : null;
+        const asOfDay = typeof v.asOfDay === 'string' ? v.asOfDay : null;
+        // An unchanged version comes without the body of the copy (R25).
+        if (v.changed === false) {
+          return ok({
+            changed: false,
+            copy: null,
+            lastSuccessAt: v.lastSuccessAt,
+            rev: v.rev,
+            generationId,
+            asOfDay,
+          });
+        }
+        const copy = parseSnapshotJson(v.copyJson);
+        if (!copy) {
+          return err({ code: 'INVALID_RESPONSE', message: 'Некорректный ответ приложения', retryable: false });
+        }
+        return ok({ changed: true, copy, lastSuccessAt: v.lastSuccessAt, rev: copy.rev });
       } catch (e) {
         return err(normalizeSyncError(e));
       }
@@ -373,6 +605,22 @@ export function createNativePhoneBridge(
         return typeof raw === 'string' && raw ? raw : null;
       } catch (e) {
         throw new Error(normalizeSyncError(e).message);
+      }
+    },
+    async openJiraIssue(key: string) {
+      if (!available()) return noNative<string>();
+      try {
+        const raw = await invokeFn('phone_open_jira_issue', { key });
+        if (typeof raw !== 'string' || !raw) {
+          return err({
+            code: 'INVALID_RESPONSE',
+            message: 'Некорректный ответ приложения',
+            retryable: false,
+          });
+        }
+        return ok(raw);
+      } catch (e) {
+        return err(normalizeSyncError(e));
       }
     },
   };
@@ -405,6 +653,17 @@ export function createBrowserPhoneBridge(): PhoneBridge {
     },
     async scanQr() {
       return scanQrWithCamera();
+    },
+    async openJiraIssue(key: string) {
+      const ws = readWorkspace();
+      return openIssue(key, ws?.settings?.jiraBaseUrl ?? '', {
+        openUrl: (url) => {
+          if (typeof window === 'undefined' || typeof window.open !== 'function') {
+            throw new Error('NO_WINDOW');
+          }
+          window.open(url, '_blank', 'noopener,noreferrer');
+        },
+      });
     },
   };
 }

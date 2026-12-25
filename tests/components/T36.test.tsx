@@ -11,7 +11,14 @@ import type {
   SyncBridge,
   SyncStatus,
 } from '../../src/platform/iosSync';
-import { Sync, formatLastSuccess, formatRemaining, formatSnapshotTime } from '../../src/features/settings/Sync';
+import {
+  Sync,
+  formatConfirmedRev,
+  formatLastRequest,
+  formatLastSuccess,
+  formatRemaining,
+  formatSnapshotTime,
+} from '../../src/features/settings/Sync';
 import { parseSyncStatus } from '../../src/platform/iosSync';
 
 const NOW = 1_700_000_000_000;
@@ -234,6 +241,32 @@ describe('T36 the screen of the sync', () => {
     });
     render(<Sync bridge={sync} />);
     await waitFor(() => expect(screen.getByTestId('sync-error')).toHaveTextContent('Синхронизация недоступна'));
+  });
+
+  it('T36 the request of the data is separated from the confirmed delivery (R14)', async () => {
+    const sync = makeSync({
+      status: vi.fn(async () =>
+        ok(statusOf({ lastSuccessAt: null, lastRequestAt: 1_700_000_100, confirmedRev: null })),
+      ),
+    });
+    render(<Sync bridge={sync} />);
+    await waitFor(() => expect(screen.getByTestId('sync-last-request')).toBeInTheDocument());
+    // A request without the confirmation of the phone is not a delivery.
+    expect(screen.getByTestId('sync-last-success')).toHaveTextContent('обмена ещё не было');
+    expect(screen.getByTestId('sync-last-request')).toHaveTextContent('Последний запрос данных');
+    expect(screen.getByTestId('sync-last-request')).toHaveTextContent('2023');
+    expect(screen.getByTestId('sync-confirmed-rev')).toHaveTextContent('доставка ещё не подтверждена');
+
+    // The confirmed revision of the phone is shown as a delivery.
+    const confirmed = parseSyncStatus(
+      statusOf({ lastSuccessAt: 1_700_000_200, lastRequestAt: 1_700_000_100, confirmedRev: 42 }),
+    );
+    expect(confirmed?.lastRequestAt).toBe(1_700_000_100);
+    expect(confirmed?.confirmedRev).toBe(42);
+    expect(formatConfirmedRev(42)).toBe('ревизия 42');
+    expect(formatConfirmedRev(null)).toBe('доставка ещё не подтверждена');
+    expect(formatLastRequest(null)).toBe('запросов ещё не было');
+    expect(formatLastRequest(1_700_000_100)).toContain('2023');
   });
 
   it('T36 the service is stopped by the user', async () => {

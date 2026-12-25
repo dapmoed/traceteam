@@ -245,3 +245,193 @@ describe('T34 the screen of the copies', () => {
     expect(screen.getByTestId('backup-confirm')).toBeInTheDocument();
   });
 });
+
+describe('R06 source of the restore is bound to folder and content version', () => {
+  function folderPort(options: { delayedVerify?: boolean } = {}) {
+    let folder = '/A';
+    let version = 1;
+    let releaseVerify: ((value: unknown) => void) | null = null;
+    const calls = {
+      restore: [] as Array<{ folder: string | null; source: string; expected?: string }>,
+      verify: 0,
+    };
+    const name = dailyCopyName(TODAY);
+    const makeCopy = (dir: string): BackupCopy => ({
+      name,
+      kind: 'daily',
+      size: 1024,
+      path: `${dir}/${name}`,
+    });
+    const port: MaintenancePort = {
+      real: true,
+      async status(folderArg) {
+        folder = folderArg ?? '/A';
+        return {
+          ok: true,
+          value: {
+            folder,
+            keep: 30,
+            copies: [makeCopy(folder)],
+            missed: false,
+            encrypted: false,
+          },
+        };
+      },
+      async run() {
+        return ok({
+          ok: true,
+          message: 'Копия создана',
+          copies: [makeCopy(folder)],
+          generationId: 'g',
+        });
+      },
+      async verify(source) {
+        calls.verify += 1;
+        const fingerprint = `fp-${folder}-${version}`;
+        if (options.delayedVerify && releaseVerify === null) {
+          const value = ok({ ok: true, message: 'Копия проверена', fingerprint, path: source });
+          return new Promise((resolve) => {
+            releaseVerify = () => resolve(value);
+          });
+        }
+        return ok({ ok: true, message: 'Копия проверена', fingerprint, path: source });
+      },
+      async restore(folderArg, source, expectedFingerprint) {
+        calls.restore.push({ folder: folderArg, source, expected: expectedFingerprint });
+        const actual = `fp-${folderArg ?? folder}-${version}`;
+        if (expectedFingerprint !== undefined && expectedFingerprint !== actual) {
+          return err({
+            code: 'SOURCE_CHANGED',
+            message: 'Копия изменилась после проверки',
+            retryable: false,
+          });
+        }
+        return ok({
+          ok: true,
+          message: 'База восстановлена',
+          copies: [makeCopy(folder)],
+          generationId: 'g',
+        });
+      },
+      async chooseFolder() {
+        return ok(null);
+      },
+    };
+    return {
+      port,
+      calls,
+      bumpVersion: () => {
+        version += 1;
+      },
+      releaseVerify: () => releaseVerify?.(undefined),
+    };
+  }
+
+  it('R06 changing the folder resets the choice, the confirmation and the check mark', async () => {
+    const { port } = folderPort();
+    const base = defaultPreferences();
+    const { rerender } = render(
+      <Backup
+        prefs={{ ...base, backup: { ...base.backup, folder: '/A' } }}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    const name = dailyCopyName(TODAY);
+    fireEvent.click(screen.getByTestId(`backup-verify-${name}`));
+    await waitFor(() => expect(screen.getByTestId(`backup-verified-${name}`)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId(`backup-restore-${name}`));
+    expect(screen.getByTestId('backup-confirm-path').textContent).toContain(`/A/${name}`);
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    expect(screen.getByTestId('backup-restore-confirm')).not.toBeDisabled();
+
+    // The same file name exists in B, but the choice from A must not survive.
+    rerender(
+      <Backup
+        prefs={{ ...base, backup: { ...base.backup, folder: '/B' } }}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('backup-list')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('backup-confirm')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`backup-verified-${name}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('backup-confirm-check')).not.toBeInTheDocument();
+  });
+
+  it('R06 a delayed answer from the previous folder does not mark the copy', async () => {
+    const { port, releaseVerify } = folderPort({ delayedVerify: true });
+    const base = defaultPreferences();
+    const { rerender } = render(
+      <Backup
+        prefs={{ ...base, backup: { ...base.backup, folder: '/A' } }}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    const name = dailyCopyName(TODAY);
+    fireEvent.click(screen.getByTestId(`backup-verify-${name}`));
+    rerender(
+      <Backup
+        prefs={{ ...base, backup: { ...base.backup, folder: '/B' } }}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    releaseVerify();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.queryByTestId(`backup-verified-${name}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('backup-notice')).not.toBeInTheDocument();
+  });
+
+  it('R06 a file replaced after the check requires a new confirmation', async () => {
+    const { port, calls, bumpVersion } = folderPort();
+    const base = defaultPreferences();
+    render(
+      <Backup
+        prefs={{ ...base, backup: { ...base.backup, folder: '/A' } }}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    const name = dailyCopyName(TODAY);
+    fireEvent.click(screen.getByTestId(`backup-verify-${name}`));
+    await waitFor(() => expect(screen.getByTestId(`backup-verified-${name}`)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId(`backup-restore-${name}`));
+    expect(screen.getByTestId('backup-confirm-path').textContent).toContain(`/A/${name}`);
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    // The file at the same path is replaced after the check.
+    bumpVersion();
+    fireEvent.click(screen.getByTestId('backup-restore-confirm'));
+    await waitFor(() =>
+      expect(screen.getByTestId('backup-error')).toHaveTextContent('изменилась'),
+    );
+    expect(calls.restore[0].expected).toBe('fp-/A-1');
+    // The old consent and check mark are gone: the user confirms it again.
+    expect(screen.getByTestId('backup-confirm-check')).not.toBeChecked();
+    expect(screen.getByTestId('backup-restore-confirm')).toBeDisabled();
+    expect(screen.queryByTestId(`backup-verified-${name}`)).not.toBeInTheDocument();
+
+    // A repeated verification captures the new version and the restore succeeds.
+    fireEvent.click(screen.getByTestId(`backup-verify-${name}`));
+    await waitFor(() => expect(screen.getByTestId(`backup-verified-${name}`)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    fireEvent.click(screen.getByTestId('backup-restore-confirm'));
+    await waitFor(() =>
+      expect(screen.getByTestId('backup-notice')).toHaveTextContent('восстановлена'),
+    );
+    expect(calls.restore[1].expected).toBe('fp-/A-2');
+    expect(calls.restore[1].source).toBe(`/A/${name}`);
+  });
+});

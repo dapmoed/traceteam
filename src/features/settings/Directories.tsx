@@ -1,6 +1,7 @@
 /** Directories editor: roles, work types, absence types (T09). */
 import { useMemo, useState } from 'react';
 import type { AbsenceType, Role, WorkType, Workspace } from '../../domain/model';
+import { OperationGate } from '../../application/store';
 import type { DispatchCommand } from '../team/EmployeeForm';
 import { pickerColor } from '../team/EmployeeForm';
 
@@ -23,17 +24,21 @@ export function Directories({ ws, dispatch }: DirectoriesProps) {
   const [newAbsenceName, setNewAbsenceName] = useState('');
   const [newAbsenceUnavailable, setNewAbsenceUnavailable] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [gate] = useState(() => new OperationGate());
 
   const roles = useMemo(() => ws.roles.filter((r) => showArchived || !r.archivedAt), [ws.roles, showArchived]);
   const workTypes = useMemo(() => ws.workTypes.filter((w) => showArchived || !w.archivedAt), [ws.workTypes, showArchived]);
   const absenceTypes = useMemo(() => ws.absenceTypes.filter((a) => showArchived || !a.archivedAt), [ws.absenceTypes, showArchived]);
 
   const run = async (command: Parameters<DispatchCommand>[0]): Promise<boolean> => {
-    const res = await dispatch(command);
+    const operationId = gate.begin(JSON.stringify(command));
+    const res = await dispatch(command, { context: { operationId } });
     if (!res.ok) {
+      gate.failed(operationId, res.error.code);
       setError(res.error.message);
       return false;
     }
+    gate.done(operationId);
     setError(null);
     return true;
   };

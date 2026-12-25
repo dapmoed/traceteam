@@ -24,11 +24,13 @@ export interface BackupEntryDto {
   kind: string;
   size: number;
   path: string;
+  owned?: boolean;
 }
 
 export interface BackupStatusDto {
   folder: string;
   keep: number;
+  datasetId?: string;
   copies: BackupEntryDto[];
   missed: boolean;
   encrypted: boolean;
@@ -44,6 +46,8 @@ export interface MaintenanceResultDto {
 export interface VerifyResultDto {
   ok: boolean;
   message: string;
+  fingerprint?: string;
+  path?: string;
 }
 
 /** The port of the maintenance: the screen works with this interface only. */
@@ -59,7 +63,11 @@ export interface MaintenancePort {
     stamp: string,
   ): Promise<Result<MaintenanceResult>>;
   verify(source: string): Promise<Result<VerifyResult>>;
-  restore(folder: string | null, source: string): Promise<Result<MaintenanceResult>>;
+  restore(
+    folder: string | null,
+    source: string,
+    expectedFingerprint?: string,
+  ): Promise<Result<MaintenanceResult>>;
   chooseFolder(): Promise<Result<string | null>>;
 }
 
@@ -69,6 +77,7 @@ function toCopy(entry: BackupEntryDto): BackupCopy {
     kind: (entry.kind as BackupCopy['kind']) ?? 'daily',
     size: entry.size,
     path: entry.path,
+    owned: entry.owned,
   };
 }
 
@@ -82,6 +91,7 @@ export function nativeMaintenancePort(): MaintenancePort {
         return ok({
           folder: dto.folder,
           keep: dto.keep,
+          datasetId: dto.datasetId,
           copies: dto.copies.map(toCopy),
           missed: dto.missed,
           encrypted: dto.encrypted,
@@ -112,14 +122,23 @@ export function nativeMaintenancePort(): MaintenancePort {
     async verify(source) {
       try {
         const dto = await invoke<VerifyResultDto>('verify_backup', { source });
-        return ok({ ok: dto.ok, message: dto.message });
+        return ok({
+          ok: dto.ok,
+          message: dto.message,
+          ...(dto.fingerprint ? { fingerprint: dto.fingerprint } : {}),
+          ...(dto.path ? { path: dto.path } : {}),
+        });
       } catch (e) {
         return { ok: false, error: normalizeNativeError(e) };
       }
     },
-    async restore(folder, source) {
+    async restore(folder, source, expectedFingerprint) {
       try {
-        const dto = await invoke<MaintenanceResultDto>('restore_backup', { folder, source });
+        const dto = await invoke<MaintenanceResultDto>('restore_backup', {
+          folder,
+          source,
+          expectedFingerprint: expectedFingerprint ?? null,
+        });
         return ok({
           ok: dto.ok,
           message: dto.message,
@@ -208,6 +227,7 @@ export function demoMaintenancePort(today: string): MaintenancePort {
       return ok({
         folder: folder ?? '/Демо/копии',
         keep,
+        datasetId: 'demo-dataset',
         copies,
         missed: !todayCopy,
         encrypted: false,
@@ -215,7 +235,15 @@ export function demoMaintenancePort(today: string): MaintenancePort {
     },
     async run(folder, keep, day, manual, stamp) {
       const copies = read();
-      const name = manual ? manualCopyName(stamp) : dailyCopyName(day);
+      const base = manual ? manualCopyName(stamp) : dailyCopyName(day);
+      let name = base;
+      if (manual) {
+        let index = 2;
+        while (copies.some((item) => item.name === name)) {
+          name = `${base.slice(0, -3)}-${index}.db`;
+          index += 1;
+        }
+      }
       const copy: BackupCopy = {
         name,
         kind: manual ? 'manual' : 'daily',
@@ -250,9 +278,11 @@ export function demoMaintenancePort(today: string): MaintenancePort {
       return ok({
         ok: true,
         message: 'Копия проверена: целостность и версия схемы в порядке',
+        fingerprint: `demo:${found.path}:${found.size}`,
+        path: found.path,
       });
     },
-    async restore(folder, source) {
+    async restore(folder, source, expectedFingerprint) {
       const copies = read();
       const found = copies.find((copy) => copy.path === source || copy.name === source);
       if (!found) {
@@ -262,8 +292,19 @@ export function demoMaintenancePort(today: string): MaintenancePort {
           retryable: false,
         });
       }
+      if (
+        expectedFingerprint !== undefined &&
+        expectedFingerprint !== `demo:${found.path}:${found.size}`
+      ) {
+        return err({
+          code: 'SOURCE_CHANGED',
+          message: 'Копия изменилась после проверки. Проверьте и подтвердите восстановление снова',
+          retryable: false,
+        });
+      }
       return result(copies, `База восстановлена из копии ${found.name} (папка ${folder ?? '/Демо/копии'})`);
-    },    async chooseFolder() {
+    },
+    async chooseFolder() {
       return ok(null);
     },
   };

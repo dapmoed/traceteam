@@ -18,6 +18,7 @@ import { runPurgeIfDue } from '../application/purgeScheduler';
 import { useBackupScheduler } from '../app/useBackupScheduler';
 import { AutosaveDemo } from './AutosaveDemo';
 import { withSyntheticHistory } from './history';
+import { localDateString } from '../platform/displayDate';
 
 /** Development-only stand with synthetic data. Stripped from production builds. */
 /** Dev-only synthetic override for e2e/visual checks: `?holiday=YYYY-MM-DD&holidayLabel=...`. */
@@ -32,7 +33,8 @@ function initialDemoWorkspace() {
     const day = params.get('today');
     return makeEmptyWorkspace(day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : EMPTY_PROFILE_DAY);
   }
-  const ws = makeDemo(42, '2026-12-09');
+  const day = params.get('today');
+  const ws = makeDemo(42, day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : '2026-12-09');
   const holiday = params.get('holiday');
   let current = ws;
   if (holiday && /^\d{4}-\d{2}-\d{2}$/.test(holiday)) {
@@ -55,7 +57,20 @@ function initialDemoWorkspace() {
 
 export function DevStand() {
   const initial = useMemo(() => initialDemoWorkspace(), []);
-  const adapter = useMemo(() => createFakeAdapter(initial), [initial]);
+  const daySync = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('daySync') === '1',
+    [],
+  );
+  const adapter = useMemo(
+    () =>
+      createFakeAdapter(
+        initial,
+        daySync ? { syncDay: () => localDateString() } : undefined,
+      ),
+    [daySync, initial],
+  );
   const store = useMemo(() => new WorkspaceStore(adapter, initial), [adapter, initial]);
   // Отдельный набор аналитики с числами макета включается только явным выбором теста
   // (`?analytics=demo`), а не для всего демонстрационного стенда.
@@ -88,6 +103,22 @@ export function DevStand() {
   // Daily copies of the database (review #05): the same lifecycle scheduler
   // as in the desktop application, working on the demo copies.
   useBackupScheduler(true);
+  // The local day of the main machine (review #03): the same focused/periodic
+  // check as the desktop application, so the e2e stand can cross local midnight (R10).
+  useEffect(() => {
+    const checkDay = () => {
+      void store.refreshIfDayChanged();
+    };
+    checkDay();
+    const timer = setInterval(checkDay, 60 * 1000);
+    window.addEventListener('focus', checkDay);
+    document.addEventListener('visibilitychange', checkDay);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', checkDay);
+      document.removeEventListener('visibilitychange', checkDay);
+    };
+  }, [store]);
 
   const active = ws.atomics.filter((a) => a.status !== 'closed').length;
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
@@ -102,6 +133,7 @@ export function DevStand() {
             data-people={ws.employees.length}
             data-active={active}
             data-ops={adapter.calls.length}
+            data-day={ws.asOfDay}
           >
             Синтетический стенд: {ws.employees.length} сотрудников · {active} активных работ
           </div>

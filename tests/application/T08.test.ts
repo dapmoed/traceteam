@@ -317,8 +317,10 @@ describe('T08 store and autosave', () => {
       failRead: () => (failRead ? { code: 'READ_FAILED', message: 'Не удалось прочитать данные' } : null),
     });
     const attempts: ChangeSet[] = [];
+    let reads = 0;
     const adapter: WorkspaceAdapter = {
       async readWorkspace() {
+        reads += 1;
         return base.readWorkspace();
       },
       async applyChanges(input) {
@@ -346,11 +348,12 @@ describe('T08 store and autosave', () => {
     expect(auto.resolve('task', taskA.id, 'title', taskA.title)).toBe('Сбой чтения');
 
     failRead = false;
+    const readsBeforeRetry = reads;
     const retried = await auto.retry('task', taskA.id, 'title');
     expect(retried.ok).toBe(true);
-    expect(attempts).toHaveLength(2);
-    expect(attempts[1].operationId).toBe(attempts[0].operationId);
-    expect(attempts[1]).toBe(attempts[0]);
+    // A confirmed write retries only the read: no second apply of the same ChangeSet.
+    expect(attempts).toHaveLength(1);
+    expect(reads).toBeGreaterThan(readsBeforeRetry);
     expect(base.calls).toHaveLength(1);
     expect(base.ws().rev).toBe(revisionBefore + 1);
     expect(store.getWorkspace().rev).toBe(revisionBefore + 1);

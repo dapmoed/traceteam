@@ -15,11 +15,14 @@ export interface BackupCopy {
   kind: BackupKind;
   size: number;
   path: string;
+  /** The copy belongs to the current dataset and may be rotated (R01). */
+  owned?: boolean;
 }
 
 export interface MaintenanceStatus {
   folder: string;
   keep: number;
+  datasetId?: string;
   copies: BackupCopy[];
   /** The copy of the day is missing: the application was closed. */
   missed: boolean;
@@ -37,6 +40,14 @@ export interface MaintenanceResult {
 export interface VerifyResult {
   ok: boolean;
   message: string;
+  /** SHA-256 of the checked contents; the restore confirms this version (R06). */
+  fingerprint?: string;
+  path?: string;
+}
+
+export interface BackupRunContext {
+  folder?: string;
+  datasetId?: string;
 }
 
 /** The name of the daily copy of the day. */
@@ -68,7 +79,14 @@ export function previousDay(day: string): string {
 /** The daily copy of the day among the copies. */
 export function dailyCopyOf(copies: BackupCopy[], day: string): BackupCopy | undefined {
   const name = dailyCopyName(day);
-  return copies.find((copy) => copy.kind === 'daily' && copy.name === name);
+  return copies.find(
+    (copy) =>
+      copy.kind === 'daily' &&
+      copy.name === name &&
+      copy.owned !== false &&
+      Number.isFinite(copy.size) &&
+      copy.size > 0,
+  );
 }
 
 /**
@@ -103,14 +121,16 @@ export function missedDays(copies: BackupCopy[], today: string, limit = 30): str
 
 /** The number of the daily copies that the rotation removes. */
 export function rotationCount(copies: BackupCopy[], keep: number): number {
-  const daily = copies.filter((copy) => copy.kind === 'daily').length;
+  const daily = copies.filter(
+    (copy) => copy.kind === 'daily' && copy.owned !== false && copy.size > 0,
+  ).length;
   return Math.max(0, daily - Math.max(1, keep));
 }
 
-/** The copies that the rotation removes: the oldest daily ones. */
+/** The copies that the rotation removes: the oldest own daily ones only (R01). */
 export function rotationPlan(copies: BackupCopy[], keep: number): BackupCopy[] {
   const daily = copies
-    .filter((copy) => copy.kind === 'daily')
+    .filter((copy) => copy.kind === 'daily' && copy.owned !== false && copy.size > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
   const count = rotationCount(copies, keep);
   return daily.slice(0, count);
@@ -144,8 +164,10 @@ export function formatSize(bytes: number): string {
 export function copyDate(name: string): string {
   const daily = /^traceteam-(\d{4}-\d{2}-\d{2})\.db$/.exec(name);
   if (daily) return daily[1];
-  const manual = /^traceteam-manual-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})/.exec(name);
-  if (manual) return `${manual[1]} ${manual[2]}:${manual[3]}`;
+  const manual = /^traceteam-manual-(\d{4}-\d{2}-\d{2})(?:T(\d{2})-(\d{2}))?/.exec(name);
+  if (manual) {
+    return manual[2] && manual[3] ? `${manual[1]} ${manual[2]}:${manual[3]}` : manual[1];
+  }
   return name;
 }
 
@@ -161,6 +183,12 @@ export interface BackupSchedulerState {
   lastError: string | null;
   lastErrorDay: string | null;
   lastMessage: string | null;
+  /** The confirmation is bound to the dataset, the folder and the file (R04). */
+  lastFolder?: string;
+  lastDatasetId?: string;
+  lastCopyName?: string;
+  lastCopyDay?: string;
+  lastCatchUp?: boolean;
 }
 
 const EMPTY_SCHEDULER_STATE: BackupSchedulerState = {
@@ -195,12 +223,22 @@ export function loadBackupSchedulerState(storage?: Storage | null): BackupSchedu
       typeof parsed[key] === 'string' && (parsed[key] as string).length > 0
         ? (parsed[key] as string)
         : null;
-    return {
+    const state: BackupSchedulerState = {
       lastRunDay: text('lastRunDay'),
       lastError: text('lastError'),
       lastErrorDay: text('lastErrorDay'),
       lastMessage: text('lastMessage'),
     };
+    const folder = text('lastFolder');
+    if (folder) state.lastFolder = folder;
+    const datasetId = text('lastDatasetId');
+    if (datasetId) state.lastDatasetId = datasetId;
+    const copyName = text('lastCopyName');
+    if (copyName) state.lastCopyName = copyName;
+    const copyDay = text('lastCopyDay');
+    if (copyDay) state.lastCopyDay = copyDay;
+    if (typeof parsed.lastCatchUp === 'boolean') state.lastCatchUp = parsed.lastCatchUp;
+    return state;
   } catch {
     return { ...EMPTY_SCHEDULER_STATE };
   }
@@ -244,8 +282,39 @@ export function nextScheduledBackup(
   copies: BackupCopy[],
   today: string,
   state: BackupSchedulerState,
+  context?: BackupRunContext,
 ): { day: string; catchUp: boolean } | null {
   if (dailyCopyOf(copies, today)) return null;
+  const bound =
+    state.lastFolder !== undefined ||
+    state.lastDatasetId !== undefined ||
+    state.lastCopyName !== undefined ||
+    state.lastCopyDay !== undefined;
+  if (!bound) {
+    // The state of the previous version remembers only the day of the run.
+    if (state.lastRunDay === today) return null;
+    if (state.lastRunDay === previousDay(today)) return { day: today, catchUp: false };
+    return pendingBackup(copies, today);
+  }
+  const folderMatches =
+    context?.folder === undefined ||
+    state.lastFolder === undefined ||
+    state.lastFolder === context.folder;
+  const datasetMatches =
+    context?.datasetId === undefined ||
+    state.lastDatasetId === undefined ||
+    state.lastDatasetId === context.datasetId;
+  if (!folderMatches || !datasetMatches) return pendingBackup(copies, today);
+  const confirmedCopy =
+    state.lastCopyName === undefined ||
+    copies.some(
+      (copy) =>
+        copy.kind === 'daily' &&
+        copy.name === state.lastCopyName &&
+        copy.owned !== false &&
+        copy.size > 0,
+    );
+  if (!confirmedCopy) return pendingBackup(copies, today);
   if (state.lastRunDay === today) return null;
   if (state.lastRunDay === previousDay(today)) return { day: today, catchUp: false };
   return pendingBackup(copies, today);
@@ -283,13 +352,47 @@ export interface ScheduledBackupOutcome {
   state: BackupSchedulerState;
 }
 
+/** Whether the native result confirms the actual copy in the resolved folder. */
+export function confirmCreatedCopy(
+  copies: BackupCopy[],
+  day: string,
+  folder?: string,
+): BackupCopy | undefined {
+  const name = dailyCopyName(day);
+  const prefix = folder ? folder.replace(/[\\/]+$/, '') : '';
+  return copies.find((copy) => {
+    if (copy.kind !== 'daily' || copy.name !== name || copy.owned === false) return false;
+    if (!Number.isFinite(copy.size) || copy.size <= 0) return false;
+    if (prefix && !copy.path.startsWith(prefix)) return false;
+    return true;
+  });
+}
+
 /**
  * Runs the daily copy if it is due. The scheduler lives in the lifecycle of
  * the application, not in the settings screen: a fresh profile and a launch
  * after a missed day get a copy without opening the settings. A failure
- * keeps the error for the screen and is retried on the next run.
+ * keeps the error for the screen and is retried on the next run. The
+ * confirmation is bound to the dataset, the folder and the actual file; the
+ * result of the native write is verified (R04). Calls are serialized so
+ * parallel focus/timer events do not make a second copy.
  */
-export async function runScheduledBackup(
+let schedulerQueue: Promise<unknown> = Promise.resolve();
+
+export function runScheduledBackup(
+  port: BackupRunnerPort,
+  options: ScheduledBackupOptions,
+): Promise<ScheduledBackupOutcome> {
+  const run = () => runScheduledBackupInner(port, options);
+  const result = schedulerQueue.then(run, run);
+  schedulerQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+async function runScheduledBackupInner(
   port: BackupRunnerPort,
   options: ScheduledBackupOptions,
 ): Promise<ScheduledBackupOutcome> {
@@ -321,7 +424,12 @@ export async function runScheduledBackup(
     return { status: 'failed', message, error: message, state };
   }
   const copies = statusResult.value.copies;
-  const next = nextScheduledBackup(copies, today, state);
+  const resolvedFolder = statusResult.value.folder;
+  const datasetId = statusResult.value.datasetId;
+  const next = nextScheduledBackup(copies, today, state, {
+    folder: resolvedFolder,
+    datasetId,
+  });
   if (!next) {
     return { status: 'skipped', message: 'Дневная копия уже создана', copies, state };
   }
@@ -348,10 +456,34 @@ export async function runScheduledBackup(
       state,
     };
   }
+  const confirmed = confirmCreatedCopy(runResult.value.copies, next.day, resolvedFolder);
+  if (!confirmed) {
+    const message = `Копия за ${next.day} не подтверждена после записи: файл не найден в папке копий`;
+    remember({ ...state, lastError: message, lastErrorDay: today, lastMessage: null });
+    return {
+      status: 'failed',
+      day: next.day,
+      catchUp: next.catchUp,
+      message,
+      error: message,
+      copies: runResult.value.copies,
+      state,
+    };
+  }
   const message = next.catchUp
     ? `Создана догоняющая копия за ${next.day}: приложение не было открыто в этот день`
     : `Создана дневная копия за ${next.day}`;
-  remember({ lastRunDay: today, lastError: null, lastErrorDay: null, lastMessage: message });
+  remember({
+    lastRunDay: today,
+    lastError: null,
+    lastErrorDay: null,
+    lastMessage: message,
+    lastFolder: resolvedFolder,
+    ...(datasetId ? { lastDatasetId: datasetId } : {}),
+    lastCopyName: confirmed.name,
+    lastCopyDay: next.day,
+    lastCatchUp: next.catchUp,
+  });
   return {
     status: 'created',
     day: next.day,

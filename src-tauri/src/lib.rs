@@ -27,6 +27,13 @@ fn run_desktop() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join("traceteam.db");
+            // An interrupted restore is completed or rolled back before the
+            // working database is opened (R05).
+            let recovery = db::recover_interrupted_restore(&db_path)
+                .map_err(|error| std::io::Error::other(error.0))?;
+            if let Some(message) = recovery.message {
+                eprintln!("TraceTeam: {message}");
+            }
             let mut conn = db::open_connection(&db_path)?;
             let clock = util::Clock::system();
             let options = db::migrate::MigrateOptions::new(&clock.today_local());
@@ -72,7 +79,7 @@ fn run_desktop() {
 fn run_mobile() {
     use commands::phone::PhoneState;
 
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "ios")]
     let builder = builder.plugin(traceteam_qr_scan::init());
     builder
@@ -85,7 +92,8 @@ fn run_mobile() {
             app.manage(PhoneState {
                 copy_path: commands::phone::copy_path(&data_dir),
                 config_path,
-                config: std::sync::Mutex::new(config),
+                config: std::sync::Arc::new(std::sync::Mutex::new(config)),
+                refresh_gate: std::sync::Arc::new(std::sync::Mutex::new(())),
             });
             Ok(())
         })

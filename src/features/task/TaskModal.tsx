@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from 'react';
 import type { Atomic, Cycle, DateOnly, Task, Workspace } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
-import type { DispatchOptions } from '../../application/store';
+import { OperationGate, type DispatchOptions } from '../../application/store';
 import { parentSummary } from '../../domain/status';
 import { describeSaveState, Autosave, type AutosaveStore, type SaveState } from '../../application/autosave';
 import { noteThreadsForCard, taskCommentCount } from '../../application/notes';
@@ -118,6 +118,7 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
 
   const rawDispatch = dispatch ?? NO_DISPATCH;
   const [store] = useState(() => new LiveDispatchStore());
+  const [gate] = useState(() => new OperationGate());
   useEffect(() => {
     store.setHandler(rawDispatch);
   }, [store, rawDispatch]);
@@ -137,9 +138,15 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
     const saving = { state: 'saving' as const, command };
     actionRef.current = saving;
     setActionState(saving);
+    let operationId: string | null = null;
+    let effectiveOptions = options;
+    if (!options?.context?.operationId) {
+      operationId = gate.begin(JSON.stringify(command));
+      effectiveOptions = { ...(options ?? {}), context: { ...(options?.context ?? {}), operationId } };
+    }
     let promise: Promise<Result<{ rev: number }>>;
     try {
-      promise = store.dispatch(command, options);
+      promise = store.dispatch(command, effectiveOptions);
     } catch {
       promise = Promise.resolve({
         ok: false,
@@ -149,10 +156,12 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
     const settled = promise.then(
       (res) => {
         if (res.ok) {
+          if (operationId) gate.done(operationId);
           const next = { state: 'saved' as const };
           actionRef.current = next;
           setActionState(next);
         } else {
+          if (operationId) gate.failed(operationId, res.error.code);
           const next = { state: 'error' as const, error: res.error.message, command };
           actionRef.current = next;
           setActionState(next);
@@ -160,6 +169,7 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
         return res;
       },
       () => {
+        if (operationId) gate.failed(operationId, 'DISPATCH_FAILED');
         const res: Result<{ rev: number }> = {
           ok: false,
           error: { code: 'DISPATCH_FAILED', message: 'Не удалось выполнить сохранение', retryable: true },
@@ -175,7 +185,7 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
       () => undefined,
     );
     return settled;
-  }, [store]);
+  }, [store, gate]);
 
   const commandDispatch = useCallback<CardDispatch>(
     (command, options) => runAction(command, options),

@@ -383,3 +383,87 @@ test('T31 the analytics chart and period stay readable at 1024 x 640 in both the
   }
   expect(errors).toEqual([]);
 });
+
+test('R24 the period error is readable and the format hint does not change the report in both themes', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openAnalytics(page);
+
+  // The native system date input stays; the hint names the format instead of
+  // claiming one fixed order (R24).
+  await expect(page.getByTestId('analytics-period-from')).toHaveAttribute('type', 'date');
+  await expect(page.getByTestId('analytics-period-to')).toHaveAttribute('type', 'date');
+  await expect(page.getByTestId('analytics-period-format')).toContainText(
+    'Формат даты — как в системе',
+  );
+  await expect(page.getByTestId('analytics-period-format')).toContainText('7–13 декабря 2026');
+
+  for (const theme of ['light', 'dark']) {
+    for (const size of [
+      { width: 1024, height: 640 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(size);
+      if ((await page.locator('html').getAttribute('data-theme')) !== theme) {
+        await page.getByTestId('theme-toggle').click();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      }
+      // An empty start date shows the error and keeps the last correct report.
+      await page.getByTestId('analytics-period-from').fill('');
+      const error = page.getByTestId('analytics-period-error');
+      await expect(error).toContainText('корректные даты');
+      await expect(error).toBeVisible();
+      const style = await error.evaluate((element) => {
+        const computed = getComputedStyle(element);
+        const screen = element.closest('.an-screen')!;
+        const background = getComputedStyle(screen).backgroundColor;
+        const parse = (value: string) => {
+          const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+          return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [0, 0, 0];
+        };
+        const luminance = (rgb: number[]) => {
+          const [r, g, b] = rgb.map((value) => {
+            const channel = value / 255;
+            return channel <= 0.03928
+              ? channel / 12.92
+              : Math.pow((channel + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const first = luminance(parse(computed.color));
+        const second = luminance(parse(background));
+        return {
+          fontSize: parseFloat(computed.fontSize),
+          ratio: (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05),
+        };
+      });
+      expect(style.fontSize).toBeGreaterThanOrEqual(13);
+      expect(style.ratio).toBeGreaterThanOrEqual(4.5);
+      await expect(page.getByTestId('analytics-period')).toContainText('7–13 декабря 2026');
+      await expect(page.getByTestId('analytics-load-hours')).toContainText('344 из 384 ч');
+      await expect(page.getByTestId('timeline-day-2026-12-08')).toBeVisible();
+      const overflow = await page
+        .getByTestId('analytics-screen')
+        .evaluate((element) => element.scrollWidth - element.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      await page.getByTestId('analytics-period-from').fill('2026-12-07');
+      await expect(page.getByTestId('analytics-period-error')).toHaveCount(0);
+    }
+  }
+
+  // The display preference changes the shown date format, not the data.
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('settings-date-format').selectOption('yyyy-MM-dd');
+  await page.getByTestId('nav-analytics').click();
+  const previousOption = page
+    .getByTestId('analytics-comparison-select')
+    .locator('option[value="previous"]');
+  await expect(previousOption).toContainText('2026-11-30');
+  await expect(page.getByTestId('analytics-period-from')).toHaveValue('2026-12-07');
+  await expect(page.getByTestId('analytics-period')).toContainText('7–13 декабря 2026');
+  await expect(page.getByTestId('analytics-load-hours')).toContainText('344 из 384 ч');
+  expect(errors).toEqual([]);
+});

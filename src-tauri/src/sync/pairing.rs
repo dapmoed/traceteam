@@ -1,10 +1,12 @@
 //! Local LAN pairing and snapshot delivery over pinned TLS (C6, T06).
 //!
-//! Only three routes are served: POST /v1/pair, GET /v1/manifest, GET /v1/snapshot.
+//! Routes: POST /v1/pair, GET /v1/manifest, GET /v1/snapshot, POST /v1/confirm.
 //! The pairing secret lives only in memory and is never written to diagnostics.
 use std::fmt;
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -192,6 +194,18 @@ pub struct PairResponse {
     pub paired_at: String,
 }
 
+/// The answer to the confirmation of a delivered copy (R14). Only the
+/// version that is published now can be confirmed; a late confirmation of an
+/// older revision is answered with `accepted: false` and does not advance the
+/// delivery status.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmResponse {
+    pub accepted: bool,
+    pub confirmed_rev: Option<i64>,
+    pub current_rev: i64,
+}
+
 
 
 #[derive(Debug, Clone)]
@@ -281,6 +295,10 @@ struct DeviceRecord {
     paired_at: String,
     revoked: bool,
     name: Option<String>,
+    last_request_at: Option<u64>,
+    confirmed_rev: Option<i64>,
+    confirmed_generation_id: Option<String>,
+    confirmed_at: Option<u64>,
 }
 
 /// The version of the work set that the snapshot represents (review #46, #51):
@@ -326,8 +344,16 @@ struct Inner {
     snapshot_at: u64,
     /// The moment of the last confirmed exchange with a paired device, in
     /// seconds. It is not advanced by a rebuild or by the absence of a phone
-    /// (review #44).
+    /// (review #44) and not by a mere request: it moves only after the phone
+    /// confirmed the published version of the copy it saved (R14).
     last_success_at: Option<u64>,
+    /// The moment of the last authenticated request for the data (manifest or
+    /// snapshot). It is not proof of delivery (R14).
+    last_request_at: Option<u64>,
+    /// The revision that a paired device confirmed after the publication.
+    confirmed_rev: Option<i64>,
+    /// The generation that the confirmed revision belongs to.
+    confirmed_generation_id: Option<String>,
     created_at: String,
     endpoint: Option<(String, u16)>,
     source: Option<Arc<dyn SnapshotProvider>>,
@@ -410,6 +436,9 @@ impl SyncState {
                 snapshot_version,
                 snapshot_at: now,
                 last_success_at: None,
+                last_request_at: None,
+                confirmed_rev: None,
+                confirmed_generation_id: None,
                 created_at,
                 endpoint: None,
                 source: None,
@@ -489,11 +518,151 @@ impl SyncState {
         self.inner.lock().unwrap().last_success_at
     }
 
-    /// Remembers a confirmed exchange: the paired device passed the check and
-    /// received the manifest or the snapshot of the current version.
-    pub fn mark_exchange(&self) {
+    /// The moment of the last authenticated data request (manifest or
+    /// snapshot) of a paired device (R14).
+    pub fn last_request_at(&self) -> Option<u64> {
+        self.inner.lock().unwrap().last_request_at
+    }
+
+    /// The revision that a paired device confirmed after the publication.
+    pub fn confirmed_rev(&self) -> Option<i64> {
+        self.inner.lock().unwrap().confirmed_rev
+    }
+
+    /// The generation of the confirmed revision, if any.
+    pub fn confirmed_generation_id(&self) -> Option<String> {
+        self.inner.lock().unwrap().confirmed_generation_id.clone()
+    }
+
+    /// The confirmation of one device for the current published version, if
+    /// it was already saved.
+    pub fn device_confirmation(&self, device_id: &str) -> Option<(i64, String, u64)> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .devices
+            .iter()
+            .find(|device| device.device_id == device_id)
+            .and_then(|device| match (&device.confirmed_rev, &device.confirmed_generation_id, device.confirmed_at) {
+                (Some(rev), Some(generation), Some(at)) => Some((*rev, generation.clone(), at)),
+                _ => None,
+            })
+    }
+
+    /// Remembers an authenticated data request. This is not a confirmed
+    /// delivery: it only tells when the phone last asked for the data (R14).
+    pub fn mark_request(&self, device_id: &str) {
         let now = self.now();
-        self.inner.lock().unwrap().last_success_at = Some(now);
+        let mut inner = self.inner.lock().unwrap();
+        inner.last_request_at = Some(now);
+        if let Some(device) = inner.devices.iter_mut().find(|device| device.device_id == device_id) {
+            device.last_request_at = Some(now);
+        }
+    }
+
+    /// Confirms that the device saved the copy of the published version. Only
+    /// the version that is published now is accepted; a repeated confirmation
+    /// of the same device is idempotent and does not move the time; a late
+    /// confirmation of an older revision is refused without advancing the
+    /// delivery status. The device list is written before the confirmation is
+    /// reported (R14).
+    pub fn confirm_delivery(
+        &self,
+        device_id: &str,
+        generation_id: &str,
+        rev: i64,
+    ) -> Result<ConfirmResponse, SyncError> {
+        let now = self.now();
+        let (current_rev, current_generation) = {
+            let inner = self.inner.lock().unwrap();
+            (
+                inner.snapshot_version.rev,
+                inner.snapshot_version.generation_id.clone(),
+            )
+        };
+        let previous = {
+            let mut inner = self.inner.lock().unwrap();
+            if generation_id != current_generation || rev != current_rev {
+                let confirmed = inner.confirmed_rev;
+                inner.log.push(format!(
+                    "confirm_ignored device_id={device_id} reason=stale current_rev={current_rev}"
+                ));
+                return Ok(ConfirmResponse {
+                    accepted: false,
+                    confirmed_rev: confirmed,
+                    current_rev,
+                });
+            }
+            let previous_inner = (
+                inner.last_success_at,
+                inner.confirmed_rev,
+                inner.confirmed_generation_id.clone(),
+            );
+            let Some(device) = inner
+                .devices
+                .iter_mut()
+                .find(|device| device.device_id == device_id)
+            else {
+                return Err(SyncError::new("UNAUTHENTICATED", "Устройство не сопряжено"));
+            };
+            if device.confirmed_generation_id.as_deref() == Some(current_generation.as_str())
+                && device.confirmed_rev == Some(current_rev)
+            {
+                // The same device repeats the confirmation of the same
+                // version: idempotent, the status does not move.
+                return Ok(ConfirmResponse {
+                    accepted: true,
+                    confirmed_rev: Some(current_rev),
+                    current_rev,
+                });
+            }
+            let previous_device = (
+                device.confirmed_rev,
+                device.confirmed_generation_id.clone(),
+                device.confirmed_at,
+            );
+            device.confirmed_rev = Some(current_rev);
+            device.confirmed_generation_id = Some(current_generation.clone());
+            device.confirmed_at = Some(now);
+            inner.last_success_at = Some(now);
+            inner.confirmed_rev = Some(current_rev);
+            inner.confirmed_generation_id = Some(current_generation.clone());
+            (
+                previous_device.0,
+                previous_device.1,
+                previous_device.2,
+                previous_inner.0,
+                previous_inner.1,
+                previous_inner.2,
+            )
+        };
+        if let Err(error) = self.persist_devices() {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(device) = inner
+                .devices
+                .iter_mut()
+                .find(|device| device.device_id == device_id)
+            {
+                device.confirmed_rev = previous.0;
+                device.confirmed_generation_id = previous.1.clone();
+                device.confirmed_at = previous.2;
+            }
+            inner.last_success_at = previous.3;
+            inner.confirmed_rev = previous.4;
+            inner.confirmed_generation_id = previous.5;
+            inner.log.push(format!(
+                "confirm_failed device_id={device_id} code={}",
+                error.code
+            ));
+            return Err(error);
+        }
+        self.push_log(format!(
+            "device_confirmed device_id={device_id} rev={current_rev}"
+        ));
+        Ok(ConfirmResponse {
+            accepted: true,
+            confirmed_rev: Some(current_rev),
+            current_rev,
+        })
     }
 
     fn now(&self) -> u64 {
@@ -599,6 +768,10 @@ impl SyncState {
                 paired_at: paired_at.clone(),
                 revoked: false,
                 name: device_name.map(|s| s.to_string()),
+                last_request_at: None,
+                confirmed_rev: None,
+                confirmed_generation_id: None,
+                confirmed_at: None,
             });
         }
         if let Err(error) = self.persist_devices() {
@@ -760,6 +933,10 @@ impl SyncState {
                     paired_at: device.paired_at,
                     revoked: device.revoked,
                     name: device.name,
+                    last_request_at: device.last_request_at,
+                    confirmed_rev: device.confirmed_rev,
+                    confirmed_generation_id: device.confirmed_generation_id,
+                    confirmed_at: device.confirmed_at,
                 });
             }
         }
@@ -782,6 +959,10 @@ impl SyncState {
                     paired_at: device.paired_at.clone(),
                     revoked: device.revoked,
                     name: device.name.clone(),
+                    last_request_at: device.last_request_at,
+                    confirmed_rev: device.confirmed_rev,
+                    confirmed_generation_id: device.confirmed_generation_id.clone(),
+                    confirmed_at: device.confirmed_at,
                 })
                 .collect();
             (path, devices)
@@ -1032,7 +1213,7 @@ fn route(state: &SyncState, request: &HttpRequest) -> (u16, ResponseBody) {
                 return (status, ResponseBody::Owned(error_body(&err)));
             }
             let manifest = state.manifest();
-            state.mark_exchange();
+            state.mark_request(device_id);
             state.push_log(format!("http route=/v1/manifest status=200 device_id={device_id}"));
             (
                 200,
@@ -1045,13 +1226,51 @@ fn route(state: &SyncState, request: &HttpRequest) -> (u16, ResponseBody) {
             let requested_day = query_param(query, "day");
             match state.snapshot_pair(requested_rev, requested_generation, requested_day) {
                 Ok((_manifest, body)) => {
-                    state.mark_exchange();
+                    state.mark_request(device_id);
                     state.push_log(format!("http route=/v1/snapshot status=200 device_id={device_id}"));
                     (200, ResponseBody::Shared(body))
                 }
                 Err(err) => {
                     let status = status_for(&err.code);
                     state.push_log(format!("http route=/v1/snapshot status={status} device_id={device_id}"));
+                    (status, ResponseBody::Owned(error_body(&err)))
+                }
+            }
+        }),
+        ("POST", "/v1/confirm") => with_auth(state, request, "/v1/confirm", |device_id| {
+            let parsed: Value = match serde_json::from_slice(&request.body) {
+                Ok(value) => value,
+                Err(_) => {
+                    let err = SyncError::new("INVALID_REQUEST", "Некорректное подтверждение доставки");
+                    state.push_log("http route=/v1/confirm status=400".to_string());
+                    return (400, ResponseBody::Owned(error_body(&err)));
+                }
+            };
+            let generation = parsed.get("generationId").and_then(Value::as_str).unwrap_or("");
+            let rev = parsed.get("rev").and_then(Value::as_i64);
+            let Some(rev) = rev.filter(|_| !generation.is_empty()) else {
+                let err = SyncError::new("INVALID_REQUEST", "В подтверждении нет версии копии");
+                state.push_log(format!(
+                    "http route=/v1/confirm status=400 device_id={device_id}"
+                ));
+                return (400, ResponseBody::Owned(error_body(&err)));
+            };
+            match state.confirm_delivery(device_id, generation, rev) {
+                Ok(response) => {
+                    state.push_log(format!(
+                        "http route=/v1/confirm status=200 device_id={device_id} accepted={}",
+                        response.accepted
+                    ));
+                    (
+                        200,
+                        ResponseBody::Owned(serde_json::to_vec(&response).unwrap_or_default()),
+                    )
+                }
+                Err(err) => {
+                    let status = status_for(&err.code);
+                    state.push_log(format!(
+                        "http route=/v1/confirm status={status} device_id={device_id}"
+                    ));
                     (status, ResponseBody::Owned(error_body(&err)))
                 }
             }
@@ -1182,7 +1401,14 @@ fn http_request(
     body: Option<&str>,
 ) -> Result<HttpResponse, SyncError> {
     let config = pinned_client_config(&payload.pin, &payload.server_name)?;
-    let tcp = TcpStream::connect((payload.host.as_str(), payload.port)).map_err(|e| {
+    // A bounded connect wait: an unreachable old address must not hold the
+    // background transfer for the default OS timeout (R13, R25).
+    let address = (payload.host.as_str(), payload.port)
+        .to_socket_addrs()
+        .map_err(|e| SyncError::retryable("NETWORK_ERROR", format!("Сервер недоступен: {e}")))?
+        .next()
+        .ok_or_else(|| SyncError::retryable("NETWORK_ERROR", "Адрес сервера не найден"))?;
+    let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(|e| {
         SyncError::retryable("NETWORK_ERROR", format!("Сервер недоступен: {e}"))
     })?;
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(8)));
@@ -1320,6 +1546,25 @@ impl PairedDevice {
             Some(&manifest.generation_id),
             None,
         )
+    }
+
+    /// Confirms to the computer that this device saved the copy of the
+    /// published version (R14). Only the version of the successfully
+    /// published copy is sent; the computer refuses an older revision.
+    pub fn confirm(&self, generation_id: &str, rev: i64) -> Result<ConfirmResponse, SyncError> {
+        let body = json!({ "generationId": generation_id, "rev": rev }).to_string();
+        let resp = http_request(
+            &self.payload,
+            "POST",
+            "/v1/confirm",
+            Some(&self.token),
+            Some(&body),
+        )?;
+        if resp.status != 200 {
+            return Err(error_from_response(resp));
+        }
+        serde_json::from_slice(&resp.body)
+            .map_err(|_| SyncError::new("INVALID_RESPONSE", "Некорректный ответ подтверждения"))
     }
 
     /// Downloads manifest and the matching snapshot, verifying size, checksum and identity.

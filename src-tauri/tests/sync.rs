@@ -228,6 +228,10 @@ fn t36_the_paired_devices_survive_a_restart_and_the_revocation_stays() {
             paired_at: "2026-12-09T10:00:00Z".to_string(),
             revoked: false,
             name: Some("iPhone".to_string()),
+            last_request_at: None,
+            confirmed_rev: None,
+            confirmed_generation_id: None,
+            confirmed_at: None,
         },
         StoredDevice {
             device_id: "dev-2".to_string(),
@@ -235,6 +239,10 @@ fn t36_the_paired_devices_survive_a_restart_and_the_revocation_stays() {
             paired_at: "2026-12-09T10:05:00Z".to_string(),
             revoked: true,
             name: None,
+            last_request_at: None,
+            confirmed_rev: None,
+            confirmed_generation_id: None,
+            confirmed_at: None,
         },
     ];
     save_devices(Some(&path), &devices).expect("saved");
@@ -630,6 +638,29 @@ fn start_paired(state: &Arc<SyncState>) -> (SyncServer, PairedDevice) {
 }
 
 #[test]
+fn r14_manifest_or_transfer_without_confirmation_is_not_a_confirmed_delivery() {
+    let clock = Arc::new(AtomicU64::new(1_700_000_000));
+    let snapshot = SnapshotData::from_workspace_json(FIXTURE).expect("fixture parses");
+    let state = controlled_state(&snapshot, &clock);
+    let (server, paired) = start_paired(&state);
+    clock.store(1_700_000_060, Ordering::SeqCst);
+    let manifest = paired.manifest().expect("manifest");
+    assert_eq!(
+        state.last_success_at(),
+        None,
+        "a manifest lookup is not a confirmed delivery"
+    );
+    let bytes = paired.snapshot_of(&manifest).expect("snapshot transfer");
+    assert_eq!(bytes.len() as u64, manifest.size);
+    assert_eq!(
+        state.last_success_at(),
+        None,
+        "a transfer without the confirmation of the phone is not a confirmed delivery"
+    );
+    let _ = server;
+}
+
+#[test]
 fn t44_review_b3_rebuild_is_not_an_exchange_and_does_not_advance_without_a_client() {
     let clock = Arc::new(AtomicU64::new(1_700_000_000));
     let snapshot = SnapshotData::from_workspace_json(FIXTURE).expect("fixture parses");
@@ -669,30 +700,50 @@ fn t44_review_b3_rebuild_is_not_an_exchange_and_does_not_advance_without_a_clien
     assert_eq!(state.snapshot_at(), 1_700_000_030);
     assert_eq!(state.last_success_at(), None);
 
-    // A paired phone receives the manifest: this is the exchange moment. The
-    // snapshot time still shows the rebuild, not the exchange.
+    // A paired phone asks for the manifest and receives the snapshot: these
+    // are data requests, not yet a confirmed delivery (R14). The snapshot
+    // time still shows the rebuild.
     let (server, paired) = start_paired(&state);
     clock.store(1_700_000_060, Ordering::SeqCst);
     let manifest = paired.manifest().expect("manifest");
     assert_eq!(manifest, rebuilt);
-    assert_eq!(state.last_success_at(), Some(1_700_000_060));
+    assert_eq!(state.last_request_at(), Some(1_700_000_060));
+    assert_eq!(state.last_success_at(), None);
+    assert_eq!(state.confirmed_rev(), None);
     assert_eq!(state.snapshot_at(), 1_700_000_030);
     let bytes = paired.snapshot_of(&manifest).expect("snapshot of the manifest");
     assert_eq!(bytes.len() as u64, manifest.size);
     assert_eq!(sha256_hex(&bytes), manifest.sha256);
+    assert_eq!(state.last_request_at(), Some(1_700_000_060));
+    assert_eq!(state.last_success_at(), None);
+
+    // Only the confirmation of the phone after it saved the copy marks the
+    // delivery of the published revision.
+    clock.store(1_700_000_070, Ordering::SeqCst);
+    let confirmed = paired
+        .confirm(&manifest.generation_id, manifest.rev)
+        .expect("confirmation");
+    assert!(confirmed.accepted);
+    assert_eq!(confirmed.confirmed_rev, Some(manifest.rev));
+    assert_eq!(confirmed.current_rev, manifest.rev);
+    assert_eq!(state.last_success_at(), Some(1_700_000_070));
+    assert_eq!(state.confirmed_rev(), Some(manifest.rev));
+    assert_eq!(state.last_request_at(), Some(1_700_000_060));
 
     // A failing source does not report a false success and does not change
-    // the published version or the exchange moment.
+    // the published version, the request moment or the confirmed delivery.
     source.set_failing(true);
     clock.store(1_700_000_090, Ordering::SeqCst);
     let error = state.refresh_snapshot().unwrap_err();
     assert_eq!(error.code, "DB_UNAVAILABLE");
-    assert_eq!(state.last_success_at(), Some(1_700_000_060));
+    assert_eq!(state.last_success_at(), Some(1_700_000_070));
+    assert_eq!(state.last_request_at(), Some(1_700_000_060));
     assert_eq!(state.snapshot_at(), 1_700_000_030);
     assert_eq!(state.manifest(), rebuilt);
     let http_error = paired.manifest().unwrap_err();
     assert_eq!(http_error.code, "DB_UNAVAILABLE");
-    assert_eq!(state.last_success_at(), Some(1_700_000_060));
+    assert_eq!(state.last_success_at(), Some(1_700_000_070));
+    assert_eq!(state.last_request_at(), Some(1_700_000_060));
     assert_eq!(state.snapshot_at(), 1_700_000_030);
     assert_eq!(source.loads(), 1);
     let log = state.logs().join("\n");
@@ -725,7 +776,8 @@ fn t46_51_review_b3_manifest_is_stable_and_snapshot_is_served_by_version() {
     assert_eq!(manifest_a.rev, snapshot.rev + 1);
     assert_eq!(manifest_a.created_at, iso_at(1_700_000_000));
     assert_eq!(state.snapshot_at(), 1_700_000_000);
-    assert_eq!(state.last_success_at(), Some(1_700_000_000));
+    assert_eq!(state.last_request_at(), Some(1_700_000_000));
+    assert_eq!(state.last_success_at(), None);
 
     // A second later the manifest is exactly the same: the published bytes,
     // checksum and created_at are immutable while the version is unchanged.
@@ -740,10 +792,25 @@ fn t46_51_review_b3_manifest_is_stable_and_snapshot_is_served_by_version() {
         "the publication time does not move on reads"
     );
     assert_eq!(
-        state.last_success_at(),
+        state.last_request_at(),
         Some(1_700_000_001),
-        "the exchange time moves"
+        "the request moment moves"
     );
+    assert_eq!(
+        state.last_success_at(),
+        None,
+        "the request is not a confirmed delivery"
+    );
+
+    // The confirmation of the phone after the publication marks the delivery.
+    clock.store(1_700_000_002, Ordering::SeqCst);
+    let confirmed = paired
+        .confirm(&manifest_a.generation_id, manifest_a.rev)
+        .expect("confirmation");
+    assert!(confirmed.accepted);
+    assert_eq!(state.last_success_at(), Some(1_700_000_002));
+    assert_eq!(state.confirmed_rev(), Some(manifest_a.rev));
+    assert_eq!(state.last_request_at(), Some(1_700_000_001));
 
     // Snapshot A is served for the version A and matches its checksum.
     let raw_a = paired.snapshot_of(&manifest_a).expect("snapshot A");
@@ -771,6 +838,11 @@ fn t46_51_review_b3_manifest_is_stable_and_snapshot_is_served_by_version() {
     }
     assert_eq!(source.loads(), 1, "100 polls must not rebuild the snapshot");
     assert_eq!(source.version_reads(), 102);
+    assert_eq!(
+        state.last_success_at(),
+        Some(1_700_000_002),
+        "polls without changes do not move the confirmed delivery"
+    );
 
     // Data changed: a new revision is built and published; the old manifest
     // no longer receives bytes.

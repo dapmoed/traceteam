@@ -39,45 +39,98 @@
   background: var(--bg-panel); color: var(--text-muted); padding: 7px 4px; font-size: 13px;
 }
 .phone-view-button.is-active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-.phone-selected { margin: 0; padding: 0 14px 8px; color: var(--text); font-weight: 600; }
+.phone-planner-top { display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+.phone-selected { flex: 1; margin: 0; padding: 4px 0 8px; color: var(--text); font-weight: 600; }
+.phone-today-button { font-size: 11px; padding: 4px 8px; white-space: nowrap; }
+.phone-period-nav {
+  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 2px 12px 6px;
+}
+.phone-period-button {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-panel); color: var(--text); width: 28px; height: 26px;
+  font-size: 16px; line-height: 1; cursor: pointer;
+}
+.phone-period-label { font-size: 13px; font-weight: 600; color: var(--text); text-align: center; }
 
 .phone-months, .phone-week, .phone-calendar { padding: 0 12px; }
-.phone-months-head, .phone-calendar-head {
-  display: grid; grid-auto-flow: column; gap: 2px; font-size: 11px; color: var(--text-muted);
+.phone-months { --phone-name-col: 84px; --phone-gap: 6px; }
+.phone-months-head, .phone-months-row {
+  display: grid; grid-template-columns: var(--phone-name-col) minmax(0, 1fr);
+  gap: var(--phone-gap); align-items: center;
 }
-.phone-months-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.phone-months-months-row { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
+.phone-months-corner {
+  font-size: 11px; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.phone-months-months { display: flex; min-width: 0; }
+.phone-month-segment {
+  min-width: 0; text-align: center; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-size: 11px;
+}
+.phone-months-weeks { position: relative; height: 18px; min-width: 0; }
+.phone-week-label {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-size: 11px; color: var(--text-muted); white-space: nowrap; line-height: 18px;
+}
+.phone-months-row { margin-bottom: 4px; align-items: center; }
 .phone-employee {
-  flex: 0 0 96px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg-panel); color: var(--text); font-size: 11px; padding: 5px 4px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .phone-employee.is-active { border-color: var(--accent-strong); color: var(--accent-strong); }
-.phone-months-track { position: relative; flex: 1; display: flex; height: 34px; }
-.phone-day { flex: 1; border: 0; background: transparent; padding: 0; min-width: 3px; cursor: pointer; }
+.phone-months-track {
+  position: relative; min-width: 0; background: var(--bg-panel); border-radius: var(--radius-sm);
+}
+.phone-months-days {
+  position: absolute; inset: 0; display: grid;
+  grid-template-columns: repeat(var(--phone-days, 63), minmax(0, 1fr));
+}
+.phone-day { border: 0; background: transparent; padding: 0; min-width: 0; cursor: pointer; }
 .phone-day.is-selected { background: var(--accent-soft); border-radius: 2px; }
 .phone-bar {
   position: absolute; height: 15px; border: 0; border-radius: 3px; color: #10241a;
   font-size: 9px; line-height: 15px; overflow: hidden; padding: 0 2px;
   pointer-events: none; z-index: 1;
 }
-.phone-week-head { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; font-size: 11px; }
+.phone-bar-compact { padding: 0; }
+
+.phone-week { --phone-name-col: 84px; --phone-gap: 6px; }
+.phone-week-head, .phone-week-row {
+  display: grid; grid-template-columns: var(--phone-name-col) minmax(0, 1fr);
+  gap: var(--phone-gap); align-items: center;
+}
+.phone-week-head {
+  position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 4px 0;
+}
+.phone-week-corner { font-size: 11px; color: var(--text-muted); }
+.phone-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .phone-week-day {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg-panel); color: var(--text-muted); padding: 5px 0; font-size: 11px;
 }
 .phone-week-day.is-selected { border-color: var(--accent-strong); color: var(--accent-strong); }
-.phone-week-row { margin-top: 8px; }
-.phone-week-name { font-size: 12px; color: var(--text); }
+.phone-week-row { margin-top: 8px; align-items: start; }
+.phone-week-name { font-size: 12px; color: var(--text); line-height: 1.25; overflow-wrap: anywhere; }
 .phone-week-bars {
-  position: relative; margin-top: 3px; background: var(--bg-panel); border-radius: var(--radius-sm);
-  min-height: 22px; height: calc(var(--phone-week-rows, 1) * 20px);
+  position: relative; min-width: 0; background: var(--bg-panel); border-radius: var(--radius-sm);
+  min-height: 22px;
 }
 .phone-week-bar {
   position: absolute; height: 18px; border: 0; border-radius: 3px; color: #10241a;
   font-size: 9px; line-height: 18px; overflow: hidden; padding: 0 2px; cursor: pointer;
 }
-.phone-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 4px; }
+
+.phone-calendar { display: flex; flex-direction: column; gap: 12px; }
+.phone-calendar-month-title { margin: 0 0 4px; font-size: 13px; }
+.phone-calendar-weekdays {
+  display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px;
+  font-size: 10px; color: var(--text-muted); text-align: center; margin-bottom: 2px;
+}
+.phone-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.phone-calendar-pad { aspect-ratio: 1 / 1; }
 .phone-calendar-day {
   position: relative; aspect-ratio: 1 / 1; border: 1px solid var(--border);
   border-radius: var(--radius-sm); background: var(--bg-panel); color: var(--text-muted); font-size: 11px;
@@ -134,3 +187,58 @@
 .phone-empty-block { padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .phone-last-success { margin: 0; padding: 8px 14px; font-size: 12px; }
 .phone-sync-messages { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+
+/* R23: the registry filters and the full analytics of the phone. */
+.phone-registry-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.phone-registry-filters .select { min-width: 0; width: 100%; }
+.phone-registry-filters .btn { grid-column: 1 / -1; }
+.phone-analytics { min-width: 0; }
+.phone-analytics-period { display: flex; flex-direction: column; gap: 6px; }
+.phone-analytics-period-row { display: flex; align-items: center; gap: 8px; }
+.phone-analytics-period-label { flex: 1; text-align: center; font-size: 13px; font-weight: 600; }
+.phone-analytics-date {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12px; color: var(--text-muted);
+}
+.phone-analytics-date input { flex: 1; min-width: 0; }
+.phone-analytics .an-period-error { display: block; font-size: var(--fs-md); color: var(--danger); }
+.phone-analytics-compare { width: 100%; }
+.phone-analytics-compare .select { width: 100%; min-width: 0; }
+.phone-analytics-filters { min-width: 0; }
+.phone-analytics-filters .an-filters { gap: 6px; }
+.phone-analytics-filters .an-filter-menu {
+  position: static; margin-top: 4px; min-width: 0; max-height: 50vh; overflow: auto;
+  box-shadow: none;
+}
+.phone-analytics-summary {
+  margin-left: 0; flex-direction: column; align-items: flex-start; gap: 4px;
+  font-size: var(--fs-md);
+}
+.phone-analytics .an-grid { grid-template-columns: 1fr; gap: 10px; }
+.phone-analytics .an-grid > * { min-width: 0; padding: 10px; }
+.phone-analytics .an-totals, .phone-analytics .an-deadlines { overflow-x: auto; }
+.phone-analytics .an-totals .an-table, .phone-analytics .an-deadlines .an-table { min-width: 620px; }
+.phone-analytics .an-timeline { min-width: 0; }
+.phone-analytics .an-chart { max-width: 100%; }
+.phone-analytics .an-workload-row {
+  grid-template-columns: 104px minmax(0, 1fr) 62px 54px; gap: 6px;
+}
+.phone-analytics .an-workload-peak { display: none; }
+.phone-analytics .an-workload-percent { white-space: normal; }
+.phone-analytics .an-workload-total { grid-template-columns: auto 1fr; }
+.phone-analytics .an-forecast-name { width: 104px; }
+.phone-analytics .an-footnote { font-size: 11px; }
+.phone-daily-drafts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.phone-daily-drafts li {
+  display: flex; flex-direction: column; gap: 2px;
+  border-bottom: 1px solid var(--border); padding-bottom: 6px; font-size: 13px;
+}
+.phone-daily-open { align-self: flex-start; }
+.phone-daily-snapshot {
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--bg-panel); padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.phone-daily-snapshot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.phone-daily-snapshot-head h4 { margin: 0; }
+.phone-daily-snapshot .meeting-markdown { max-width: 100%; overflow-x: auto; }
+.phone-daily-snapshot .meeting-snapshot { min-width: 0; }

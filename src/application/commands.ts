@@ -31,6 +31,7 @@ import { change, fieldError, finalize, newId, taskCycle, writeUpsert } from './c
 import { purgePlan, restoreGroup, trashTree } from './trash';
 import { calendarWithAbsences, calendarWithImportDays, shiftAfterAbsence } from './calendarChanges';
 import { finalizeMeeting } from './meetingSnapshot';
+import { meetingDateOf } from './meeting';
 import { scheduleChange } from './scheduleCommands';
 
 export { taskCycle };
@@ -725,6 +726,35 @@ function decideCreateEmployee(ws: Workspace, cmd: Extract<Command, { type: 'crea
   return finalize(ws, ctx, [writeUpsert('employee', id, emp)], [change('employee', id, 'created', null, emp)]);
 }
 
+function decideUpdateEmployee(ws: Workspace, cmd: Extract<Command, { type: 'updateEmployee' }>, ctx: Context): Result<DecidedChangeSet> {
+  const emp = ws.employees.find((e) => e.id === cmd.id);
+  if (!emp) return fieldError('id', 'Сотрудник не найден');
+  const fullName = typeof cmd.fullName === 'string' ? cmd.fullName.trim() : '';
+  if (!fullName) return fieldError('fullName', 'Имя не может быть пустым');
+  const role = ws.roles.find((r) => r.id === cmd.roleId);
+  if (!role) return fieldError('roleId', 'Роль не найдена');
+  if (typeof cmd.color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(cmd.color)) {
+    return fieldError('color', 'Некорректный цвет');
+  }
+  const updated: Employee = { ...emp, fullName, roleId: role.id, color: cmd.color };
+  const before: Record<string, unknown> = {};
+  const after: Record<string, unknown> = {};
+  if (emp.fullName !== updated.fullName) {
+    before.fullName = emp.fullName;
+    after.fullName = updated.fullName;
+  }
+  if (emp.roleId !== updated.roleId) {
+    before.roleId = emp.roleId;
+    after.roleId = updated.roleId;
+  }
+  if (emp.color !== updated.color) {
+    before.color = emp.color;
+    after.color = updated.color;
+  }
+  if (Object.keys(after).length === 0) return finalize(ws, ctx, [], []);
+  return finalize(ws, ctx, [writeUpsert('employee', emp.id, updated)], [change('employee', emp.id, 'updated', before, after)]);
+}
+
 function decideCreateRole(ws: Workspace, cmd: Extract<Command, { type: 'createRole' }>, ctx: Context): Result<DecidedChangeSet> {
   const name = (cmd.name ?? '').trim();
   if (!name) return fieldError('name', 'Название роли не может быть пустым');
@@ -1260,6 +1290,8 @@ function decideStartMeeting(
 ): Result<DecidedChangeSet> {
   if (!cmd.meetingId) return fieldError('meetingId', 'Не указан идентификатор встречи');
   if (!cmd.startedAt) return fieldError('startedAt', 'Некорректное время встречи');
+  const date = cmd.date ?? ctx.today;
+  if (!isDateOnly(date)) return fieldError('date', 'Некорректная дата встречи');
   const existing = ws.meetings.find((m) => !m.endedAt && !m.finalSnapshotJson);
   if (existing) {
     if (existing.id === cmd.meetingId) return finalize(ws, ctx, [], []);
@@ -1277,6 +1309,7 @@ function decideStartMeeting(
     cursorId: null,
     notes: '',
     finalSnapshotJson: null,
+    date,
   };
   const writes: Write[] = [writeUpsert('meeting', cmd.meetingId, record)];
   const seen = new Set<string>();
@@ -1300,7 +1333,7 @@ function decideStartMeeting(
     writes.push(writeUpsert('agenda_item', `${cmd.meetingId}:1:${key}`, item));
   }
   return finalize(ws, ctx, writes, [
-    change('meeting', cmd.meetingId, 'created', null, { id: cmd.meetingId, startedAt: cmd.startedAt }),
+    change('meeting', cmd.meetingId, 'created', null, { id: cmd.meetingId, startedAt: cmd.startedAt, date }),
   ]);
 }
 
@@ -1345,11 +1378,16 @@ function decideFinalizeMeeting(
 ): Result<DecidedChangeSet> {
   const existing = ws.meetings.find((m) => m.id === cmd.meetingId);
   if (existing?.finalSnapshotJson) return fieldError('meetingId', 'Встреча уже завершена');
+  if (cmd.date !== undefined && !isDateOnly(cmd.date)) return fieldError('date', 'Некорректная дата встречи');
+  const date = existing
+    ? meetingDateOf(existing, cmd.date ?? ctx.today)
+    : (cmd.date ?? ctx.today);
   const snapshot = finalizeMeeting(ws, cmd.meetingId, ctx, {
     discussed: cmd.discussed,
     notes: cmd.notes,
     startedAt: cmd.startedAt,
     previousEnd: existing?.previousEnd ?? null,
+    date,
   });
   const record = {
     id: cmd.meetingId,
@@ -1360,6 +1398,7 @@ function decideFinalizeMeeting(
     cursorId: existing?.cursorId ?? null,
     notes: cmd.notes,
     finalSnapshotJson: JSON.stringify(snapshot),
+    date,
   };
   return finalize(ws, ctx, [writeUpsert('meeting', cmd.meetingId, record)], [
     change('meeting', cmd.meetingId, 'finalized', null, { id: cmd.meetingId, endedAt: ctx.now }),
@@ -1367,6 +1406,16 @@ function decideFinalizeMeeting(
 }
 
 export function decide(ws: Workspace, command: Command, ctx: Context): Result<DecidedChangeSet> {
+  // A finished meeting is immutable: no command may add late events with its id (R11).
+  if (ctx.meetingId) {
+    const meeting = ws.meetings.find((m) => m.id === ctx.meetingId);
+    if (meeting?.finalSnapshotJson) {
+      return err({
+        code: 'MEETING_FINALIZED',
+        message: 'Встреча завершена. Начните новую встречу.',
+      });
+    }
+  }
   switch (command.type) {
     case 'setField':
       return decideSetField(ws, command, ctx);
@@ -1422,6 +1471,8 @@ export function decide(ws: Workspace, command: Command, ctx: Context): Result<De
     }
     case 'createEmployee':
       return decideCreateEmployee(ws, command, ctx);
+    case 'updateEmployee':
+      return decideUpdateEmployee(ws, command, ctx);
     case 'createRole':
       return decideCreateRole(ws, command, ctx);
     case 'createWorkType':

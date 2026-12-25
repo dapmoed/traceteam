@@ -41,6 +41,44 @@ export interface DispatchOptions {
 /** Errors that mean the ChangeSet must be decided again against fresh data. */
 const REDECIDE_ERRORS = new Set(['STALE_REVISION', 'GENERATION_MISMATCH', 'OPERATION_CONFLICT']);
 const MAX_CACHED_CHANGESETS = 64;
+const MAX_KNOWN_OPERATIONS = 256;
+
+/**
+ * Stable operation identity of one form action (R07): an unchanged retry reuses
+ * the id and ChangeSet, a changed draft starts a new action. Errors that make
+ * the store discard the id also stop reusing it.
+ */
+export class OperationGate {
+  private pending: { signature: string; operationId: string } | null = null;
+
+  /** Operation id for this exact payload; a different payload is a new action. */
+  begin(signature: string): string {
+    if (this.pending && this.pending.signature === signature) return this.pending.operationId;
+    const operationId = newOperationId();
+    this.pending = { signature, operationId };
+    return operationId;
+  }
+
+  current(): string | null {
+    return this.pending?.operationId ?? null;
+  }
+
+  /** The action succeeded: the next submit is a new operation. */
+  done(operationId: string): void {
+    if (this.pending?.operationId === operationId) this.pending = null;
+  }
+
+  /** Keep the original id for an identical retry unless the outcome was re-decided. */
+  failed(operationId: string, code: string): void {
+    if (this.pending?.operationId !== operationId) return;
+    if (REDECIDE_ERRORS.has(code) || code === 'VALIDATION_ERROR') this.pending = null;
+  }
+}
+
+interface ConfirmedOperation {
+  result: ApplyChangesResult;
+  generationId: string;
+}
 
 export class WorkspaceStore {
   private ws: Workspace;
@@ -49,6 +87,10 @@ export class WorkspaceStore {
   private adapter: WorkspaceAdapter;
   /** ChangeSets of operations whose outcome is not confirmed yet, by operationId. */
   private changeSets = new Map<string, ChangeSet>();
+  /** Writes confirmed by the native side whose screen refresh failed (R07). */
+  private confirmed = new Map<string, ConfirmedOperation>();
+  /** Generation each operation id was first created in; prevents cross-generation retry. */
+  private operationGenerations = new Map<string, string>();
   private needsReload = false;
   private maintenance = false;
   private todayProvider: () => string;
@@ -80,6 +122,15 @@ export class WorkspaceStore {
       if (oldest !== undefined) this.changeSets.delete(oldest);
     }
     this.changeSets.set(operationId, changeSet);
+    this.rememberOperationGeneration(operationId, changeSet.generationId);
+  }
+
+  private rememberOperationGeneration(operationId: string, generationId: string): void {
+    if (this.operationGenerations.size >= MAX_KNOWN_OPERATIONS) {
+      const oldest = this.operationGenerations.keys().next().value;
+      if (oldest !== undefined) this.operationGenerations.delete(oldest);
+    }
+    this.operationGenerations.set(operationId, generationId);
   }
 
   /** Read the workspace from the adapter and update the store (C4: after success). */
@@ -96,7 +147,12 @@ export class WorkspaceStore {
       this.needsReload = false;
       this.lastLocalDay = this.todayProvider();
       // Operations of the previous generation can never be confirmed again.
-      if (generationChanged) this.changeSets.clear();
+      // Their ids stay in `operationGenerations` so a retry is refused instead
+      // of silently applied to the restored dataset.
+      if (generationChanged) {
+        this.changeSets.clear();
+        this.confirmed.clear();
+      }
       this.notify();
     }
     return res;
@@ -171,12 +227,48 @@ export class WorkspaceStore {
         if (!reloaded.ok) return this.reloadFailed(reloaded.error);
       }
       const operationId = options?.context?.operationId ?? newOperationId();
+      // An operation id belongs to the generation where it was created. A
+      // retry arriving after a restore must not change the new dataset.
+      const knownGeneration = this.operationGenerations.get(operationId);
+      if (knownGeneration !== undefined && knownGeneration !== this.ws.generationId) {
+        this.changeSets.delete(operationId);
+        this.confirmed.delete(operationId);
+        return err({
+          code: 'GENERATION_MISMATCH',
+          message: 'Поколение данных изменилось. Повторите действие заново.',
+          retryable: true,
+        });
+      }
+      // A confirmed write whose refresh failed replays only the read: the
+      // native journal already answered with the first result (C4, R07).
+      const confirmed = this.confirmed.get(operationId);
+      if (confirmed) {
+        if (confirmed.generationId !== this.ws.generationId) {
+          this.confirmed.delete(operationId);
+          return err({
+            code: 'GENERATION_MISMATCH',
+            message: 'Поколение данных изменилось. Повторите действие заново.',
+            retryable: true,
+          });
+        }
+        this.confirmed.delete(operationId);
+        this.changeSets.delete(operationId);
+        return ok({ rev: confirmed.result.rev });
+      }
       // A repeated operation must send the identical ChangeSet with the same
       // operationId: the native side answers with the first result instead of
       // applying the change twice (C4).
       const cached = this.changeSets.get(operationId);
       let changeSet: ChangeSet;
       if (cached) {
+        if (cached.generationId !== this.ws.generationId) {
+          this.changeSets.delete(operationId);
+          return err({
+            code: 'GENERATION_MISMATCH',
+            message: 'Поколение данных изменилось. Повторите действие заново.',
+            retryable: true,
+          });
+        }
         changeSet = cached;
       } else {
         const ctx = makeContext(this.ws, {
@@ -216,11 +308,14 @@ export class WorkspaceStore {
       const reloaded = await this.readAndStore();
       if (!reloaded.ok) {
         // The write is confirmed by the native side, only the screen refresh
-        // failed. Keep the ChangeSet so a retry confirms the same operation.
+        // failed. A retry reads again instead of sending the write anew.
         this.needsReload = true;
+        this.changeSets.delete(operationId);
+        this.confirmed.set(operationId, { result: applied.value, generationId: changeSet.generationId });
         return this.reloadFailed(reloaded.error);
       }
       this.changeSets.delete(operationId);
+      this.confirmed.delete(operationId);
       return ok({ rev: applied.value.rev });
     };
     const next = this.queue.then(run, run);

@@ -22,6 +22,17 @@ pub struct StoredDevice {
     pub revoked: bool,
     #[serde(default)]
     pub name: Option<String>,
+    /// The moment of the last authenticated data request of the device
+    /// (manifest or snapshot). It is not proof that the phone saved the copy.
+    #[serde(default)]
+    pub last_request_at: Option<u64>,
+    /// The version that the device confirmed after a successful publication.
+    #[serde(default)]
+    pub confirmed_rev: Option<i64>,
+    #[serde(default)]
+    pub confirmed_generation_id: Option<String>,
+    #[serde(default)]
+    pub confirmed_at: Option<u64>,
 }
 
 /// The file of the paired devices.
@@ -84,6 +95,10 @@ mod tests {
             paired_at: "2026-12-09T10:00:00Z".to_string(),
             revoked,
             name: None,
+            last_request_at: None,
+            confirmed_rev: None,
+            confirmed_generation_id: None,
+            confirmed_at: None,
         }
     }
 

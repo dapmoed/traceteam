@@ -10,6 +10,7 @@ import {
 import type { Cycle, Workspace } from '../../domain/model';
 import { eachDay } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
+import type { DispatchOptions } from '../../application/store';
 import { loadPreferences, savePreferences } from '../../platform/preferences';
 import { usePreferences } from '../../platform/usePreferences';
 import {
@@ -57,7 +58,7 @@ export interface PlannerProps {
   dayWidth?: number;
   panelPosition?: PlannerPanelPosition;
   readOnly?: boolean;
-  dispatch?: (command: Command) => Promise<Result<{ rev: number }>>;
+  dispatch?: (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
   /** Optional synchronous accessor to the workspace after dispatch (for conflict notices). */
   getWorkspace?: () => Workspace;
   onOpenTask?: (taskId: string) => void;
@@ -802,7 +803,7 @@ export function Planner({
     });
   };
 
-  const createDispatch = useCallback<CreateDispatch>(async (command) => {
+  const createDispatch = useCallback<CreateDispatch>(async (command, options) => {
     const dispatchFn = latestRef.current.dispatch;
     if (!dispatchFn) {
       return {
@@ -810,7 +811,7 @@ export function Planner({
         error: { code: 'NO_DISPATCH', message: 'Сохранение недоступно', retryable: false },
       };
     }
-    return dispatchFn(command);
+    return dispatchFn(command, options);
   }, []);
   const closeCreate = useCallback(() => setCreateDialog(null), []);
 

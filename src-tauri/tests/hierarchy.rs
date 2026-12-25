@@ -211,8 +211,8 @@ fn t11_hierarchy_constraints_and_tree_rollback() {
 #[test]
 fn t11_migrations_002_003_and_templates_survive_edits() {
     let (mut conn, path) = fresh("templates");
-    assert_eq!(latest_version(), 4);
-    assert_eq!(current_schema_version(&conn).unwrap(), 4);
+    assert_eq!(latest_version(), 5);
+    assert_eq!(current_schema_version(&conn).unwrap(), 5);
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type='table'")
         .unwrap()

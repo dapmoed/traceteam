@@ -1,7 +1,6 @@
 //! Protected local-network delivery and pairing (C6, T06).
 pub mod commands;
 pub mod devices;
-#[cfg(desktop)]
 pub mod discovery;
 pub mod identity;
 pub mod manifest;

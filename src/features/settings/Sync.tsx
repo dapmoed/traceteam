@@ -32,6 +32,24 @@ export function formatLastSuccess(value: number | null): string {
   return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+/** The moment of the last authenticated request for the data (R14). */
+export function formatLastRequest(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return 'запросов ещё не было';
+  }
+  const date = new Date(value * 1000);
+  if (Number.isNaN(date.getTime())) return 'дата неизвестна';
+  return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** The revision that the phone confirmed after saving the copy (R14). */
+export function formatConfirmedRev(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return 'доставка ещё не подтверждена';
+  }
+  return `ревизия ${value}`;
+}
+
 /** The moment of the last publication of the snapshot (review #44). */
 export function formatSnapshotTime(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
@@ -207,6 +225,12 @@ export function Sync({ bridge }: SyncProps) {
         ) : null}
         <p className="muted" data-testid="sync-last-success">
           Последний успешный обмен: {formatLastSuccess(status?.lastSuccessAt ?? null)}
+        </p>
+        <p className="muted" data-testid="sync-last-request">
+          Последний запрос данных: {formatLastRequest(status?.lastRequestAt)}
+        </p>
+        <p className="muted" data-testid="sync-confirmed-rev">
+          Подтверждённая ревизия: {formatConfirmedRev(status?.confirmedRev)}
         </p>
         <p className="muted" data-testid="sync-snapshot-at">
           Снимок собран: {formatSnapshotTime(status?.snapshotAt)}

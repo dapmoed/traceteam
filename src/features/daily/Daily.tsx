@@ -15,6 +15,7 @@ import {
   findUnfinishedMeeting,
   lastMeetingEnd,
   markDiscussed,
+  meetingDateOf,
   meetingNoteOf,
   refreshMeetingAgenda,
   type Meeting,
@@ -23,6 +24,7 @@ import {
 import { buildAgenda } from '../../domain/agenda';
 import { TaskModal, type CardDispatch } from '../task/TaskModal';
 import { QuickCreateDialog } from '../task/QuickCreateDialog';
+import { EmployeeNotes } from '../team/EmployeeNotes';
 import { AnalystStage } from './AnalystStage';
 import { EmployeeStage } from './EmployeeStage';
 import { MeetingHistory } from './MeetingHistory';
@@ -38,9 +40,18 @@ export interface DailyProps {
 type SaveOutcome = { ok: true } | { ok: false; message: string };
 type DraftOutcome = { ok: true; id: string } | { ok: false; message: string };
 
+const MEETING_FINISHED = {
+  ok: false as const,
+  error: {
+    code: 'MEETING_FINISHED',
+    message: 'Встреча завершена. Начните новую встречу.',
+    retryable: false,
+  },
+};
+
 export function Daily({ ws, dispatch, today }: DailyProps) {
-  const date = today ?? ws.asOfDay;
   const [initial] = useState(() => {
+    const baseDay = today ?? ws.asOfDay;
     const draft = findUnfinishedMeeting(ws);
     const note = draft ? meetingNoteOf(ws, draft.id) : null;
     const initialNotes = draft ? (draft.notes ?? note?.body ?? '') : '';
@@ -49,8 +60,9 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     const cursorId =
       draft?.cursorId && ws.tasks.some((t) => t.id === draft.cursorId) ? draft.cursorId : null;
     const previousEnd = draft?.previousEnd ?? lastMeetingEnd(ws);
+    const meetingDate = draft ? meetingDateOf(draft, baseDay) : baseDay;
     const meeting: Meeting = {
-      ...buildMeeting(ws, date, previousEnd, draft?.id ?? 'draft-pending'),
+      ...buildMeeting(ws, meetingDate, previousEnd, draft?.id ?? 'draft-pending'),
       discussed,
       notes: initialNotes,
       stage,
@@ -75,26 +87,30 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const [notes, setNotes] = useState(initial.notes);
   const [finishedId, setFinishedId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [startedAt] = useState(initial.startedAt);
   const [error, setError] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [noteEmployeeId, setNoteEmployeeId] = useState<string | null>(null);
+  const [noteFocusKey, setNoteFocusKey] = useState(0);
 
   const wsRef = useRef(ws);
   const meetingRef = useRef(meeting);
   const stageRef = useRef(stage);
   const notesRef = useRef(notes);
-  const startedAtRef = useRef(startedAt);
+  const startedAtRef = useRef(initial.startedAt);
   const meetingIdRef = useRef<string | null>(initial.draftId);
   const pendingMeetingIdRef = useRef<string | null>(null);
   const draftPromiseRef = useRef<Promise<DraftOutcome> | null>(null);
   const noteIdRef = useRef<string | null>(initial.noteId);
+  const noteEmployeeRef = useRef<string | null>(null);
+  const lastNoteEmployeeRef = useRef<string | null>(null);
   const savedNotesRef = useRef(initial.notes);
   const notesChainRef = useRef<Promise<SaveOutcome>>(Promise.resolve({ ok: true }));
   const queuedNotesBodyRef = useRef<string | null>(null);
   const queuedNotesPromiseRef = useRef<Promise<SaveOutcome> | null>(null);
   const finishingRef = useRef(false);
   const finishedRef = useRef(false);
+  const pendingWritesRef = useRef<Set<Promise<unknown>>>(new Set());
 
   useEffect(() => {
     wsRef.current = ws;
@@ -102,6 +118,21 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
+
+  /** Every write started from the daily is awaited before the meeting is finalized (R11). */
+  const track = useCallback(<T,>(promise: Promise<T>): Promise<T> => {
+    const tracked = promise.finally(() => {
+      pendingWritesRef.current.delete(tracked);
+    });
+    pendingWritesRef.current.add(tracked);
+    return tracked;
+  }, []);
+
+  const waitPending = useCallback(async (): Promise<void> => {
+    while (pendingWritesRef.current.size > 0) {
+      await Promise.allSettled([...pendingWritesRef.current]);
+    }
+  }, []);
 
   // The finished meeting is shown from its immutable stored snapshot, so the
   // report after finishing and the one opened later from history are identical (review #20).
@@ -127,6 +158,12 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     const existing = findUnfinishedMeeting(wsRef.current);
     if (existing) {
       meetingIdRef.current = existing.id;
+      applyMeeting({
+        ...meetingRef.current,
+        id: existing.id,
+        date: meetingDateOf(existing, meetingRef.current.date),
+        previousEnd: existing.previousEnd ?? meetingRef.current.previousEnd ?? null,
+      });
       return { ok: true, id: existing.id };
     }
     if (draftPromiseRef.current) return draftPromiseRef.current;
@@ -134,6 +171,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
       const id = pendingMeetingIdRef.current ?? `meeting-local-${newOperationId()}`;
       pendingMeetingIdRef.current = id;
       meetingIdRef.current = id;
+      applyMeeting({ ...meetingRef.current, id });
       return { ok: true, id };
     }
     const id = pendingMeetingIdRef.current ?? `meeting-${newOperationId()}`;
@@ -141,12 +179,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     const run = async (): Promise<DraftOutcome> => {
       try {
         const previousEnd = lastMeetingEnd(wsRef.current);
-        const agenda = buildAgenda(wsRef.current, date, previousEnd);
+        const meetingDate = meetingRef.current.date;
+        const agenda = buildAgenda(wsRef.current, meetingDate, previousEnd);
         const res = await dispatch(
           {
             type: 'startMeeting',
             meetingId: id,
             startedAt: startedAtRef.current,
+            date: meetingDate,
             previousEnd,
             agenda: agendaSeeds(agenda),
           },
@@ -156,6 +196,12 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           const existingAfter = findUnfinishedMeeting(wsRef.current);
           if (existingAfter) {
             meetingIdRef.current = existingAfter.id;
+            applyMeeting({
+              ...meetingRef.current,
+              id: existingAfter.id,
+              date: meetingDateOf(existingAfter, meetingRef.current.date),
+              previousEnd: existingAfter.previousEnd ?? previousEnd,
+            });
             return { ok: true, id: existingAfter.id };
           }
           const message = res.error.message;
@@ -163,7 +209,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           return { ok: false, message };
         }
         meetingIdRef.current = id;
-        applyMeeting({ ...meetingRef.current, previousEnd });
+        applyMeeting({ ...meetingRef.current, id, date: meetingDate, previousEnd });
         return { ok: true, id };
       } catch {
         const message = 'Не удалось создать черновик встречи';
@@ -178,27 +224,32 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     } finally {
       draftPromiseRef.current = null;
     }
-  }, [applyMeeting, date, dispatch]);
+  }, [applyMeeting, dispatch]);
 
   /** Every change made from the daily (including the card) belongs to the draft meeting (review #18). */
   const dispatchWithMeeting = useCallback<CardDispatch>(
-    async (command, options) => {
+    (command, options) => {
+      if (finishingRef.current || finishedRef.current) return Promise.resolve(MEETING_FINISHED);
       if (!dispatch) {
-        return {
+        return Promise.resolve({
           ok: false,
           error: { code: 'NO_DISPATCH', message: 'Сохранение недоступно', retryable: false },
-        };
+        });
       }
-      const draft = await ensureDraft();
-      if (!draft.ok) {
-        return {
-          ok: false,
-          error: { code: 'MEETING_DRAFT_FAILED', message: draft.message, retryable: true },
-        };
-      }
-      return dispatch(command, { ...(options ?? {}), meetingId: options?.meetingId ?? draft.id });
+      const target = dispatch;
+      const run = async (): Promise<Result<{ rev: number }>> => {
+        const draft = await ensureDraft();
+        if (!draft.ok) {
+          return {
+            ok: false,
+            error: { code: 'MEETING_DRAFT_FAILED', message: draft.message, retryable: true },
+          };
+        }
+        return target(command, { ...(options ?? {}), meetingId: options?.meetingId ?? draft.id });
+      };
+      return track(run());
     },
-    [dispatch, ensureDraft],
+    [dispatch, ensureDraft, track],
   );
 
   useEffect(() => {
@@ -207,38 +258,47 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   }, [dispatch, ensureDraft]);
 
   const persistMeetingField = useCallback(
-    async (field: string, value: unknown): Promise<boolean> => {
-      if (!dispatch) return true;
-      const draft = await ensureDraft();
-      if (!draft.ok) return false;
-      try {
-        const res = await dispatch(
-          {
-            type: 'setField',
-            entity: 'meeting',
-            id: draft.id,
-            field,
-            value,
-          },
-          { meetingId: draft.id },
-        );
-        if (!res.ok) {
-          setError(res.error.message);
+    (field: string, value: unknown): Promise<boolean> => {
+      if (!dispatch) return Promise.resolve(true);
+      if (finishingRef.current || finishedRef.current) return Promise.resolve(false);
+      const target = dispatch;
+      const run = async (): Promise<boolean> => {
+        const draft = await ensureDraft();
+        if (!draft.ok) return false;
+        try {
+          const res = await target(
+            {
+              type: 'setField',
+              entity: 'meeting',
+              id: draft.id,
+              field,
+              value,
+            },
+            { meetingId: draft.id },
+          );
+          if (!res.ok) {
+            setError(res.error.message);
+            return false;
+          }
+          setError(null);
+          return true;
+        } catch {
+          setError('Не удалось сохранить состояние встречи');
           return false;
         }
-        setError(null);
-        return true;
-      } catch {
-        setError('Не удалось сохранить состояние встречи');
-        return false;
-      }
+      };
+      return track(run());
     },
-    [dispatch, ensureDraft],
+    [dispatch, ensureDraft, track],
   );
 
   /** Save the one common note with its stable id; the last version wins (review #15). */
   const saveNotesNow = useCallback(async (): Promise<SaveOutcome> => {
     const body = notesRef.current;
+    if (finishedRef.current) {
+      if (body === savedNotesRef.current) return { ok: true };
+      return { ok: false, message: 'Встреча завершена. Начните новую встречу.' };
+    }
     if (body === savedNotesRef.current) return { ok: true };
     if (queuedNotesBodyRef.current === body && queuedNotesPromiseRef.current) {
       return queuedNotesPromiseRef.current;
@@ -247,13 +307,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
       savedNotesRef.current = body;
       return { ok: true };
     }
+    const target = dispatch;
     const run = async (): Promise<SaveOutcome> => {
       const draft = await ensureDraft();
       if (!draft.ok) return { ok: false, message: draft.message };
       const noteId = noteIdRef.current ?? `note-${newOperationId()}`;
       noteIdRef.current = noteId;
       try {
-        const res = await dispatch(
+        const res = await target(
           {
             type: 'saveNote',
             noteId,
@@ -280,15 +341,16 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     const promise = notesChainRef.current.then(run, run);
     notesChainRef.current = promise;
     queuedNotesBodyRef.current = body;
-    queuedNotesPromiseRef.current = promise;
-    void promise.then((outcome) => {
-      if (!outcome.ok && queuedNotesPromiseRef.current === promise) {
+    const tracked = track(promise);
+    queuedNotesPromiseRef.current = tracked;
+    void tracked.then((outcome) => {
+      if (!outcome.ok && queuedNotesPromiseRef.current === tracked) {
         queuedNotesBodyRef.current = null;
         queuedNotesPromiseRef.current = null;
       }
     });
-    return promise;
-  }, [dispatch, ensureDraft]);
+    return tracked;
+  }, [dispatch, ensureDraft, track]);
 
   // The first stage is rebuilt from the fresh workspace, keeping the stored order and marks (review #19).
   const effectiveMeeting = useMemo(() => refreshMeetingAgenda(ws, meeting), [meeting, ws]);
@@ -300,9 +362,11 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const hiddenTotal = groups.reduce((sum, g) => sum + g.hiddenCount, 0);
   const analystStat = analystProgress(effectiveMeeting);
   const employeeStat = employeeProgress(groups);
+  const locked = finishing || finished;
 
   const toggleDiscussed = useCallback(
     (taskId: string) => {
+      if (finishingRef.current || finishedRef.current) return;
       const prev = meetingRef.current;
       const wasDiscussed = prev.discussed.includes(taskId);
       const next = wasDiscussed
@@ -310,64 +374,76 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
         : markDiscussed(prev, taskId);
       applyMeeting(next);
       if (!dispatch) return;
-      void (async () => {
-        const draft = await ensureDraft();
-        if (!draft.ok) return;
-        try {
-          const res = await dispatch(
-            {
-              type: 'setMeetingDiscussed',
-              meetingId: draft.id,
-              taskId,
-              discussed: !wasDiscussed,
-            },
-            { meetingId: draft.id },
-          );
-          if (!res.ok) {
-            const current = meetingRef.current;
-            const nowDiscussed = current.discussed.includes(taskId);
-            if (nowDiscussed !== wasDiscussed) {
-              applyMeeting({
-                ...current,
-                discussed: wasDiscussed
-                  ? [...current.discussed, taskId]
-                  : current.discussed.filter((id) => id !== taskId),
-              });
+      const target = dispatch;
+      void track(
+        (async () => {
+          const draft = await ensureDraft();
+          if (!draft.ok) return;
+          try {
+            const res = await target(
+              {
+                type: 'setMeetingDiscussed',
+                meetingId: draft.id,
+                taskId,
+                discussed: !wasDiscussed,
+              },
+              { meetingId: draft.id },
+            );
+            if (!res.ok) {
+              const current = meetingRef.current;
+              const nowDiscussed = current.discussed.includes(taskId);
+              if (nowDiscussed !== wasDiscussed) {
+                applyMeeting({
+                  ...current,
+                  discussed: wasDiscussed
+                    ? [...current.discussed, taskId]
+                    : current.discussed.filter((id) => id !== taskId),
+                });
+              }
+              setError(res.error.message);
+              return;
             }
-            setError(res.error.message);
-            return;
+            setError(null);
+          } catch {
+            setError('Не удалось сохранить отметку обсуждения');
           }
-          setError(null);
-        } catch {
-          setError('Не удалось сохранить отметку обсуждения');
-        }
-      })();
+        })(),
+      );
     },
-    [applyMeeting, dispatch, ensureDraft],
+    [applyMeeting, dispatch, ensureDraft, track],
   );
 
   const changeStage = useCallback(
     (next: MeetingStage) => {
+      if (finishingRef.current || finishedRef.current) return;
       const prev = stageRef.current;
       if (prev === next) return;
       stageRef.current = next;
       setStage(next);
+      if (next === 'analyst' && noteEmployeeRef.current) {
+        noteEmployeeRef.current = null;
+        lastNoteEmployeeRef.current = null;
+        setNoteEmployeeId(null);
+      }
       applyMeeting({ ...meetingRef.current, stage: next });
       if (!dispatch) return;
-      void (async () => {
-        const ok = await persistMeetingField('stage', next === 'employee' ? 2 : 1);
-        if (!ok && stageRef.current === next) {
-          stageRef.current = prev;
-          setStage(prev);
-          applyMeeting({ ...meetingRef.current, stage: prev });
-        }
-      })();
+      void track(
+        (async () => {
+          const ok = await persistMeetingField('stage', next === 'employee' ? 2 : 1);
+          if (!ok && stageRef.current === next) {
+            stageRef.current = prev;
+            setStage(prev);
+            applyMeeting({ ...meetingRef.current, stage: prev });
+          }
+        })(),
+      );
     },
-    [applyMeeting, dispatch, persistMeetingField],
+    [applyMeeting, dispatch, persistMeetingField, track],
   );
 
   const openTask = useCallback(
     (taskId: string) => {
+      if (finishingRef.current || finishedRef.current) return;
       setOpenTaskId(taskId);
       if (!dispatch) return;
       void persistMeetingField('cursorId', taskId);
@@ -378,28 +454,67 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const closeTask = useCallback(() => {
     setOpenTaskId(null);
     if (!dispatch) return;
+    if (finishingRef.current || finishedRef.current) return;
     void persistMeetingField('cursorId', null);
   }, [dispatch, persistMeetingField]);
+
+  const togglePrivateNote = useCallback((employeeId: string) => {
+    if (finishingRef.current || finishedRef.current) return;
+    const current = noteEmployeeRef.current;
+    const next = current === employeeId ? null : employeeId;
+    noteEmployeeRef.current = next;
+    if (next === null) lastNoteEmployeeRef.current = employeeId;
+    setNoteEmployeeId(next);
+    if (next !== null) setNoteFocusKey((key) => key + 1);
+  }, []);
+
+  const closePrivateNote = useCallback(() => {
+    const current = noteEmployeeRef.current;
+    if (!current) return;
+    lastNoteEmployeeRef.current = current;
+    noteEmployeeRef.current = null;
+    setNoteEmployeeId(null);
+  }, []);
+
+  // Closing the personal note returns focus and scroll to the employee row (R12).
+  useEffect(() => {
+    if (noteEmployeeId !== null) return;
+    const employeeId = lastNoteEmployeeRef.current;
+    if (!employeeId) return;
+    lastNoteEmployeeRef.current = null;
+    const trigger = document.querySelector<HTMLElement>(
+      `[data-testid="daily-private-note-${employeeId}"]`,
+    );
+    trigger?.focus();
+    trigger?.scrollIntoView?.({ block: 'nearest' });
+  }, [noteEmployeeId]);
 
   const finishMeeting = useCallback(async () => {
     if (finishingRef.current || finishedRef.current) return;
     if (!dispatch) return;
+    const target = dispatch;
     finishingRef.current = true;
     setFinishing(true);
     setError(null);
     try {
+      // Wait for every edit accepted before finishing, including the notes chain.
+      await waitPending();
+      await notesChainRef.current;
       const saved = await saveNotesNow();
       if (!saved.ok) return;
+      await notesChainRef.current;
+      await waitPending();
       const draft = await ensureDraft();
       if (!draft.ok) return;
       const current = meetingRef.current;
-      const res = await dispatch(
+      const res = await target(
         {
           type: 'finalizeMeeting',
           meetingId: draft.id,
           discussed: current.discussed,
           notes: notesRef.current,
           startedAt: startedAtRef.current,
+          date: current.date,
         },
         { meetingId: draft.id },
       );
@@ -410,20 +525,68 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
       finishedRef.current = true;
       setFinished(true);
       setFinishedId(draft.id);
+      setCreateOpen(false);
+      setOpenTaskId(null);
+      noteEmployeeRef.current = null;
+      lastNoteEmployeeRef.current = null;
+      setNoteEmployeeId(null);
     } catch {
       setError('Не удалось завершить встречу');
     } finally {
       finishingRef.current = false;
       setFinishing(false);
     }
-  }, [dispatch, ensureDraft, saveNotesNow]);
+  }, [dispatch, ensureDraft, saveNotesNow, waitPending]);
+
+  /** Explicit start of the next daily after the finished snapshot (R11). */
+  const startNextMeeting = useCallback(() => {
+    if (finishingRef.current || !finishedRef.current) return;
+    const baseDay = today ?? wsRef.current.asOfDay;
+    const previousEnd = lastMeetingEnd(wsRef.current);
+    const next = buildMeeting(wsRef.current, baseDay, previousEnd, 'draft-pending');
+    finishedRef.current = false;
+    setFinished(false);
+    setFinishedId(null);
+    setOpenTaskId(null);
+    setCreateOpen(false);
+    setError(null);
+    setHideDiscussed(false);
+    stageRef.current = 'analyst';
+    setStage('analyst');
+    notesRef.current = '';
+    savedNotesRef.current = '';
+    queuedNotesBodyRef.current = null;
+    queuedNotesPromiseRef.current = null;
+    notesChainRef.current = Promise.resolve({ ok: true });
+    noteIdRef.current = null;
+    startedAtRef.current = new Date().toISOString();
+    meetingIdRef.current = null;
+    pendingMeetingIdRef.current = null;
+    draftPromiseRef.current = null;
+    noteEmployeeRef.current = null;
+    lastNoteEmployeeRef.current = null;
+    setNoteEmployeeId(null);
+    setNotes('');
+    applyMeeting(next);
+    if (dispatch) void ensureDraft();
+  }, [applyMeeting, dispatch, ensureDraft, today]);
+
+  const privateNotes = useMemo(
+    () =>
+      noteEmployeeId
+        ? ws.notes.filter(
+            (note) => note.scope === 'employee_private' && note.subjectId === noteEmployeeId,
+          )
+        : [],
+    [noteEmployeeId, ws.notes],
+  );
 
   return (
     <div className="daily-screen" data-testid="daily-screen">
       <div className="daily-header">
         <h2 className="toolbar-title">Дейли</h2>
         <span className="muted" data-testid="daily-date">
-          {formatRu(date)}
+          {formatRu(effectiveMeeting.date)}
         </span>
         <div className="daily-stage-switch">
           <button
@@ -431,6 +594,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
             className="btn"
             aria-pressed={stage === 'analyst'}
             data-testid="daily-stage-analyst"
+            disabled={locked}
             onClick={() => changeStage('analyst')}
           >
             Этап 1 · ведущие
@@ -440,6 +604,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
             className="btn"
             aria-pressed={stage === 'employee'}
             data-testid="daily-stage-employee"
+            disabled={locked}
             onClick={() => changeStage('employee')}
           >
             Этап 2 · команда
@@ -461,7 +626,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
             Скрыть подзадачи обсуждённых задач
           </label>
         ) : null}
-        <button type="button" className="btn" data-testid="daily-create" ref={createButtonRef} onClick={() => setCreateOpen(true)}>
+        <button
+          type="button"
+          className="btn"
+          data-testid="daily-create"
+          ref={createButtonRef}
+          disabled={locked}
+          onClick={() => setCreateOpen(true)}
+        >
           Создать задачу
         </button>
         <button
@@ -476,9 +648,19 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           {finished ? 'Встреча завершена' : finishing ? 'Завершение…' : 'Завершить встречу'}
         </button>
         {finished ? (
-          <span className="muted" data-testid="daily-finish-status">
-            Встреча завершена
-          </span>
+          <>
+            <span className="muted" data-testid="daily-finish-status">
+              Встреча завершена
+            </span>
+            <button
+              type="button"
+              className="btn"
+              data-testid="daily-start-next"
+              onClick={startNextMeeting}
+            >
+              Начать новую встречу
+            </button>
+          </>
         ) : null}
         <button
           type="button"
@@ -499,10 +681,11 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
       {stage === 'analyst' ? (
         <AnalystStage
           blocks={blocks}
-          today={date}
-          discussed={meeting.discussed}
+          today={effectiveMeeting.date}
+          discussed={effectiveMeeting.discussed}
           onToggleDiscussed={toggleDiscussed}
           onOpenTask={openTask}
+          locked={locked}
         />
       ) : (
         <EmployeeStage
@@ -510,8 +693,39 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           groups={groups}
           hiddenTotal={hiddenTotal}
           onOpenTask={openTask}
+          locked={locked}
+          activeNoteEmployeeId={noteEmployeeId}
+          onOpenPrivateNote={togglePrivateNote}
         />
       )}
+
+      {stage === 'employee' && noteEmployeeId ? (
+        <section className="daily-private-notes" data-testid="daily-private-notes">
+          <div className="daily-private-notes-head">
+            <h3>
+              Личная заметка о сотруднике{' '}
+              <span className="muted">
+                {ws.employees.find((employee) => employee.id === noteEmployeeId)?.fullName ?? ''}
+              </span>
+            </h3>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              data-testid="daily-private-note-close"
+              onClick={closePrivateNote}
+            >
+              Закрыть
+            </button>
+          </div>
+          <EmployeeNotes
+            employeeId={noteEmployeeId}
+            notes={privateNotes}
+            dispatch={dispatch}
+            focusKey={noteFocusKey}
+            disabled={locked}
+          />
+        </section>
+      ) : null}
 
       {snapshot ? <MeetingNotes snapshot={snapshot} /> : null}
       {historyOpen ? <MeetingHistory ws={ws} /> : null}
@@ -523,8 +737,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           rows={3}
           data-testid="daily-notes"
           value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          disabled={locked}
+          onChange={(e) => {
+            if (finishingRef.current || finishedRef.current) return;
+            notesRef.current = e.target.value;
+            setNotes(e.target.value);
+          }}
           onBlur={() => {
+            if (finishingRef.current || finishedRef.current) return;
             void saveNotesNow();
           }}
         />
@@ -536,12 +756,20 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           ws={ws}
           taskId={openTaskId}
           dispatch={dispatchWithMeeting}
+          readOnly={locked}
           onClose={closeTask}
         />
       ) : null}
       {createOpen ? (
-        <QuickCreateDialog ws={ws} dispatch={dispatchWithMeeting} testId="daily-create-dialog"
-          onClose={() => { setCreateOpen(false); createButtonRef.current?.focus(); }} />
+        <QuickCreateDialog
+          ws={ws}
+          dispatch={dispatchWithMeeting}
+          testId="daily-create-dialog"
+          onClose={() => {
+            setCreateOpen(false);
+            createButtonRef.current?.focus();
+          }}
+        />
       ) : null}
     </div>
   );

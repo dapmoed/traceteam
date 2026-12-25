@@ -135,7 +135,7 @@ export function selectTaskHistory(ws: Workspace, taskId: ID): TaskEvent[] {
   return [...events].sort(compareEvents);
 }
 
-const STATUS_RU: Record<string, string> = {
+export const STATUS_RU: Record<string, string> = {
   open: 'Открыта',
   active: 'В работе',
   paused: 'На паузе',

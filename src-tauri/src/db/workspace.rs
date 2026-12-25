@@ -200,6 +200,27 @@ pub fn read_workspace(conn: &Connection) -> Result<WorkspaceDto, AppErrorDto> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(map_err)?;
 
+    // Периоды всех циклов читаются одним запросом и группируются по cycle_id
+    // (review R26): один и тот же порядок внутри цикла, без N+1.
+    let mut periods_by_cycle: BTreeMap<String, Vec<PeriodDto>> = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT cycle_id, id, start, end, work_days, gap_before FROM periods ORDER BY cycle_id, start, end, id")
+            .map_err(map_err)?;
+        let rows = stmt
+            .query_map([], |p| {
+                Ok((
+                    p.get::<_, String>(0)?,
+                    PeriodDto { id: p.get(1)?, start: p.get(2)?, end: p.get(3)?, work_days: p.get(4)?, gap_before: p.get(5)? },
+                ))
+            })
+            .map_err(map_err)?;
+        for row in rows {
+            let (cycle_id, period) = row.map_err(map_err)?;
+            periods_by_cycle.entry(cycle_id).or_default().push(period);
+        }
+    }
+
     let mut cycles: Vec<CycleDto> = Vec::new();
     {
         let mut stmt = conn
@@ -220,16 +241,9 @@ pub fn read_workspace(conn: &Connection) -> Result<WorkspaceDto, AppErrorDto> {
                 ))
             })
             .map_err(map_err)?;
-        let mut period_stmt = conn.prepare("SELECT id, start, end, work_days, gap_before FROM periods WHERE cycle_id = ?1 ORDER BY start, end, id").map_err(map_err)?;
         for row in rows {
             let (id, task_id, sequence, employee_id, estimate_min, requested_days, opened_on, closed_on, frozen_text) = row.map_err(map_err)?;
-            let periods: Vec<PeriodDto> = period_stmt
-                .query_map(params![id], |p| {
-                    Ok(PeriodDto { id: p.get(0)?, start: p.get(1)?, end: p.get(2)?, work_days: p.get(3)?, gap_before: p.get(4)? })
-                })
-                .map_err(map_err)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(map_err)?;
+            let periods = periods_by_cycle.remove(&id).unwrap_or_default();
             let frozen_allocation = match frozen_text {
                 Some(t) => serde_json::from_str::<Vec<AllocationDto>>(&t).ok(),
                 None => None,
@@ -350,7 +364,7 @@ pub fn read_workspace(conn: &Connection) -> Result<WorkspaceDto, AppErrorDto> {
         .map_err(map_err)?;
 
     let meetings: Vec<Value> = conn
-        .prepare("SELECT id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json FROM meetings")
+        .prepare("SELECT id, started_at, ended_at, previous_end, stage, cursor_id, notes, final_snapshot_json, meeting_day FROM meetings")
         .map_err(map_err)?
         .query_map([], |r| {
             Ok(json!({
@@ -362,6 +376,7 @@ pub fn read_workspace(conn: &Connection) -> Result<WorkspaceDto, AppErrorDto> {
                 "cursorId": r.get::<_, Option<String>>(5)?,
                 "notes": r.get::<_, Option<String>>(6)?,
                 "finalSnapshotJson": r.get::<_, Option<String>>(7)?,
+                "date": r.get::<_, Option<String>>(8)?,
             }))
         })
         .map_err(map_err)?

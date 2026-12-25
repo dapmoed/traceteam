@@ -126,3 +126,92 @@ fn t09_two_same_surname_archive_first_keep_assignment_forbid_new_work() {
     assert_eq!(all.len(), 2);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn r08_employee_update_is_one_revision_with_history_and_repeat_id() {
+    let (mut conn, path) = fresh("employee-update");
+    let ws = read_workspace(&conn).unwrap();
+    let gen = ws.generation_id.clone();
+    let role_a = ws.roles[1].id.clone();
+    let role_b = ws.roles[2].id.clone();
+
+    let create = ApplyChangesInput {
+        operation_id: "op-emp-create".into(),
+        generation_id: gen.clone(),
+        expected_rev: 0,
+        meeting_id: None,
+        writes: vec![employee_write("emp-1", "Иванов Иван")],
+        changes: vec![],
+        at: None,
+        day: None,
+    };
+    apply_changes(&mut conn, &create).unwrap();
+
+    let update = ApplyChangesInput {
+        operation_id: "op-emp-update".into(),
+        generation_id: gen.clone(),
+        expected_rev: 1,
+        meeting_id: None,
+        writes: vec![WriteDto {
+            entity: "employee".into(),
+            op: "upsert".into(),
+            id: "emp-1".into(),
+            data: Some(json!({
+                "roleId": role_b,
+                "fullName": "Иванов Иван мл.",
+                "color": "#A78BFA",
+                "archivedAt": null
+            })),
+        }],
+        changes: vec![traceteam_lib::db::transaction::ChangeDto {
+            entity_kind: "employee".into(),
+            entity_id: "emp-1".into(),
+            change_type: "updated".into(),
+            before: Some(json!({"fullName": "Иванов Иван", "roleId": role_a, "color": "#66C58B"})),
+            after: Some(json!({"fullName": "Иванов Иван мл.", "roleId": role_b, "color": "#A78BFA"})),
+            comment: None,
+        }],
+        at: Some("2026-12-09T10:00:00Z".into()),
+        day: Some("2026-12-09".into()),
+    };
+    let applied = apply_changes(&mut conn, &update).unwrap();
+    assert_eq!(applied.rev, 2);
+    let ws2 = read_workspace(&conn).unwrap();
+    assert_eq!(ws2.rev, 2);
+    assert_eq!(ws2.events.len(), 1);
+    let emp = ws2.employees.iter().find(|e| e.id == "emp-1").unwrap();
+    assert_eq!(emp.full_name, "Иванов Иван мл.");
+    assert_eq!(emp.role_id, role_b);
+    assert_eq!(emp.color, "#A78BFA");
+    assert_eq!(emp.archived_at, None);
+    let event = &ws2.events[0];
+    assert_eq!(event["entityKind"], json!("employee"));
+    assert_eq!(event["type"], json!("updated"));
+    assert_eq!(event["before"]["fullName"], json!("Иванов Иван"));
+    assert_eq!(event["after"]["roleId"], json!(role_b));
+    assert_eq!(event["after"]["color"], json!("#A78BFA"));
+
+    // Repeating the identical operation with its id returns the same revision and no new event.
+    let retry = apply_changes(&mut conn, &update).unwrap();
+    assert_eq!(retry.rev, 2);
+    let ws3 = read_workspace(&conn).unwrap();
+    assert_eq!(ws3.rev, 2);
+    assert_eq!(ws3.events.len(), 1);
+    assert_eq!(ws3.employees.iter().find(|e| e.id == "emp-1").unwrap().full_name, "Иванов Иван мл.");
+
+    // The same id with different content is refused and changes nothing.
+    let mut conflict = update.clone();
+    conflict.writes[0].data = Some(json!({
+        "roleId": role_a,
+        "fullName": "Иванов Иван",
+        "color": "#66C58B",
+        "archivedAt": null
+    }));
+    let refused = apply_changes(&mut conn, &conflict).unwrap_err();
+    assert_eq!(refused.code, "OPERATION_CONFLICT");
+    let ws4 = read_workspace(&conn).unwrap();
+    assert_eq!(ws4.rev, 2);
+    assert_eq!(ws4.events.len(), 1);
+    assert_eq!(ws4.employees.iter().find(|e| e.id == "emp-1").unwrap().full_name, "Иванов Иван мл.");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

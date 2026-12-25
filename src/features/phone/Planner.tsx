@@ -3,12 +3,21 @@ import { useMemo } from 'react';
 import type { DateOnly, Workspace } from '../../domain/model';
 import {
   VIEW_LABELS,
+  WEEKDAYS,
   barsOf,
   daysOf,
-  employeeBars,
+  fullDateLabel,
+  lanesOf,
   mondayOf,
+  monthEndOf,
+  monthGrid,
   monthLabel,
+  monthSegments,
+  monthTitle,
+  monthsOf,
+  periodLabel,
   rowsOf,
+  shiftDays,
   tasksOn,
   twoMonthsRange,
   weekdayOf,
@@ -21,9 +30,17 @@ export interface PhonePlannerProps {
   ws: Workspace;
   view: PhoneView;
   day: DateOnly;
+  /** The anchor of the visible interval: changing it does not change the chosen day (R16). */
+  anchor: DateOnly;
+  /** The working day of the snapshot for the return button (R16). */
+  snapshotDay: DateOnly;
   employeeId: string | null;
   onViewChange: (view: PhoneView) => void;
   onDayChange: (day: DateOnly) => void;
+  /** A tap on a day of an employee row chooses the employee and the day together (R20). */
+  onPickDay: (employeeId: string, day: DateOnly) => void;
+  onShiftPeriod: (direction: -1 | 1) => void;
+  onToday: () => void;
   onEmployeeChange: (employeeId: string) => void;
   onOpenTask: (taskId: string) => void;
 }
@@ -32,28 +49,59 @@ export function PhonePlanner({
   ws,
   view,
   day,
+  anchor,
+  snapshotDay,
   employeeId,
   onViewChange,
   onDayChange,
+  onPickDay,
+  onShiftPeriod,
+  onToday,
   onEmployeeChange,
   onOpenTask,
 }: PhonePlannerProps) {
+  const monthRange = useMemo(() => {
+    const months = monthsOf(anchor);
+    return { from: months[0], to: monthEndOf(months[1]) };
+  }, [anchor]);
+
   const range = useMemo(() => {
     if (view === 'week') {
-      const from = mondayOf(day);
-      return { from, to: daysOf(from, from)[0] ? shiftDays(from, 6) : from };
+      const from = mondayOf(anchor);
+      return { from, to: shiftDays(from, 6) };
     }
-    if (view === 'employee') return twoMonthsRange(day);
-    return twoMonthsRange(day);
-  }, [day, view]);
+    if (view === 'employee') return monthRange;
+    return twoMonthsRange(anchor);
+  }, [anchor, monthRange, view]);
 
-  const days = useMemo(() => daysOf(range.from, range.to), [range.from, range.to]);
-  const bars = useMemo(() => barsOf(ws, range.from, range.to), [range.from, range.to, ws]);
-  const rows = useMemo(() => rowsOf(ws, bars), [bars, ws]);
-  const selected = useMemo(
-    () => (employeeId ? tasksOn(ws, employeeId, day) : []),
-    [day, employeeId, ws],
+  const days = useMemo(
+    () => (view === 'employee' ? [] : daysOf(range.from, range.to)),
+    [range.from, range.to, view],
   );
+  // Полосы видимого интервала строятся один раз на его смену: выбор дня и
+  // переключение вида фильтруют уже готовый список (R28).
+  const bars = useMemo(() => barsOf(ws, range.from, range.to), [range.from, range.to, ws]);
+  const rows = useMemo(
+    () => (view === 'twoMonths' ? rowsOf(ws, bars) : []),
+    [bars, view, ws],
+  );
+  const calendarBars = useMemo(
+    () =>
+      view === 'employee' && employeeId
+        ? bars.filter((bar) => bar.employeeId === employeeId)
+        : [],
+    [bars, employeeId, view],
+  );
+  const selected = useMemo(() => {
+    if (!employeeId) return [];
+    if (day >= range.from && day <= range.to) {
+      return bars.filter(
+        (bar) => bar.employeeId === employeeId && bar.start <= day && bar.end >= day,
+      );
+    }
+    // День мог остаться за пределами видимого интервала после сдвига периода.
+    return tasksOn(ws, employeeId, day);
+  }, [bars, day, employeeId, range.from, range.to, ws]);
 
   return (
     <section className="phone-planner" data-testid="phone-planner">
@@ -73,17 +121,52 @@ export function PhonePlanner({
         ))}
       </div>
 
-      <p className="phone-selected" data-testid="phone-selected">
-        {employeeId
-          ? `${ws.employees.find((employee) => employee.id === employeeId)?.fullName ?? ''} · ${monthLabel(day)}`
-          : 'Выберите сотрудника и дату'}
-      </p>
+      <div className="phone-planner-top">
+        <p className="phone-selected" data-testid="phone-selected">
+          {employeeId
+            ? `${ws.employees.find((employee) => employee.id === employeeId)?.fullName ?? ''} · ${monthLabel(day)}`
+            : 'Выберите сотрудника и дату'}
+        </p>
+        <button
+          type="button"
+          className="btn phone-today-button"
+          data-testid="phone-day-today"
+          title={fullDateLabel(snapshotDay)}
+          onClick={onToday}
+        >
+          К дню снимка
+        </button>
+      </div>
+
+      <div className="phone-period-nav">
+        <button
+          type="button"
+          className="phone-period-button"
+          aria-label="Предыдущий период"
+          data-testid="phone-period-prev"
+          onClick={() => onShiftPeriod(-1)}
+        >
+          ‹
+        </button>
+        <span className="phone-period-label" data-testid="phone-period-label">
+          {periodLabel(view, anchor)}
+        </span>
+        <button
+          type="button"
+          className="phone-period-button"
+          aria-label="Следующий период"
+          data-testid="phone-period-next"
+          onClick={() => onShiftPeriod(1)}
+        >
+          ›
+        </button>
+      </div>
 
       {view === 'employee' ? (
         <EmployeeCalendar
-          ws={ws}
+          anchor={anchor}
           day={day}
-          employeeId={employeeId}
+          bars={calendarBars}
           onDayChange={onDayChange}
         />
       ) : view === 'week' ? (
@@ -101,14 +184,18 @@ export function PhonePlanner({
           rows={rows}
           day={day}
           employeeId={employeeId}
-          onDayChange={onDayChange}
+          onPickDay={onPickDay}
           onEmployeeChange={onEmployeeChange}
         />
       )}
 
       <div className="phone-task-list" data-testid="phone-day-tasks">
         <h3>Задачи на {monthLabel(day)}</h3>
-        {selected.length === 0 ? (
+        {!employeeId ? (
+          <p className="muted" data-testid="phone-day-tasks-invite">
+            Выберите сотрудника и день, чтобы увидеть задачи
+          </p>
+        ) : selected.length === 0 ? (
           <p className="muted" data-testid="phone-day-tasks-empty">
             На выбранный день задач нет
           </p>
@@ -133,79 +220,114 @@ export function PhonePlanner({
   );
 }
 
-function shiftDays(day: DateOnly, offset: number): DateOnly {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
-}
-
 /** The grid of two months: the whole team, the dates are signed on Mondays. */
 function TwoMonthsGrid({
   days,
   rows,
   day,
   employeeId,
-  onDayChange,
+  onPickDay,
   onEmployeeChange,
 }: {
   days: DateOnly[];
   rows: Array<{ employeeId: string; name: string; color: string; bars: PhoneBar[] }>;
   day: DateOnly;
   employeeId: string | null;
-  onDayChange: (day: DateOnly) => void;
+  onPickDay: (employeeId: string, day: DateOnly) => void;
   onEmployeeChange: (employeeId: string) => void;
 }) {
   const weeks = useMemo(() => weeksOf(days), [days]);
+  const segments = useMemo(() => monthSegments(weeks), [weeks]);
   return (
     <div className="phone-months" data-testid="phone-months">
-      <div className="phone-months-head">
-        {weeks.map((week, index) => (
-          <span key={index} className="phone-month-head">
-            {week[0] ? monthLabel(week[0]) : ''}
-          </span>
-        ))}
-      </div>
-      {rows.map((row) => (
-        <div key={row.employeeId} className="phone-months-row">
-          <button
-            type="button"
-            className={`phone-employee${employeeId === row.employeeId ? ' is-active' : ''}`}
-            data-testid={`phone-employee-${row.employeeId}`}
-            onClick={() => onEmployeeChange(row.employeeId)}
-          >
-            {row.name}
-          </button>
-          <div className="phone-months-track">
-            {days.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`phone-day${item === day ? ' is-selected' : ''}`}
-                data-testid={`phone-day-${row.employeeId}-${item}`}
-                onClick={() => onDayChange(item)}
-                aria-label={item}
-              />
-            ))}
-            {/* The narrow bars of the two months view do not catch the taps:
-                the task is opened by the list under the grid. */}
-            {row.bars.map((bar) => (
-              <span
-                key={`${bar.taskId}-${bar.start}`}
-                className="phone-bar"
-                style={{
-                  left: `${positionOf(bar.start, days) * 100}%`,
-                  width: `${widthOf(bar, days) * 100}%`,
-                  top: `${bar.row * 16}px`,
-                  background: row.color,
-                }}
-                data-testid={`phone-bar-${bar.jiraKey}`}
-              >
-                {bar.jiraKey}
-              </span>
-            ))}
-          </div>
+      <div className="phone-months-head phone-months-months-row">
+        <span className="phone-months-corner" />
+        <div className="phone-months-months">
+          {segments.map((segment) => (
+            <span
+              key={segment.key}
+              className="phone-month-segment"
+              data-testid={`phone-month-segment-${segment.key}`}
+              style={{ flexGrow: segment.weeks }}
+            >
+              {segment.label}
+            </span>
+          ))}
         </div>
-      ))}
+      </div>
+      <div className="phone-months-head phone-months-weekdays-row">
+        <span className="phone-months-corner">Команда</span>
+        <div className="phone-months-weeks" style={{ ['--phone-days' as string]: days.length }}>
+          {weeks.map((week, index) => {
+            const monday = week[0];
+            if (!monday) return null;
+            const full = fullDateLabel(monday);
+            return (
+              <span
+                key={monday}
+                className="phone-week-label"
+                style={{ left: `${((index * 7 + 0.5) / Math.max(1, days.length)) * 100}%` }}
+                data-testid={`phone-week-label-${monday}`}
+                title={full}
+                aria-label={full}
+              >
+                {Number(monday.slice(8))}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      {rows.map((row) => {
+        const lanes = lanesOf(row.bars);
+        return (
+          <div key={row.employeeId} className="phone-months-row">
+            <button
+              type="button"
+              className={`phone-employee${employeeId === row.employeeId ? ' is-active' : ''}`}
+              data-testid={`phone-employee-${row.employeeId}`}
+              onClick={() => onEmployeeChange(row.employeeId)}
+            >
+              {row.name}
+            </button>
+            <div className="phone-months-track" style={{ height: `${lanes * 16 + 2}px` }}>
+              <div className="phone-months-days" style={{ ['--phone-days' as string]: days.length }}>
+                {days.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`phone-day${item === day ? ' is-selected' : ''}`}
+                    data-testid={`phone-day-${row.employeeId}-${item}`}
+                    onClick={() => onPickDay(row.employeeId, item)}
+                    aria-label={item}
+                  />
+                ))}
+              </div>
+              {/* The narrow bars of the two months view do not catch the taps:
+                  the colour stays on the grid and the full key is in the list
+                  under the grid (R19). */}
+              {row.bars.map((bar) => {
+                const full = `${bar.jiraKey} · ${bar.title}`;
+                return (
+                  <span
+                    key={`${bar.taskId}-${bar.start}`}
+                    className="phone-bar phone-bar-compact"
+                    role="img"
+                    aria-label={full}
+                    title={full}
+                    style={{
+                      left: `${positionOf(bar.start, days) * 100}%`,
+                      width: `${widthOf(bar, days) * 100}%`,
+                      top: `${bar.row * 16 + 1}px`,
+                      background: row.color,
+                    }}
+                    data-testid={`phone-bar-${bar.jiraKey}`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -229,32 +351,39 @@ function WeekGrid({
   const employees = ws.employees.filter((employee) =>
     bars.some((bar) => bar.employeeId === employee.id),
   );
-  const rows = Math.max(1, ...bars.map((bar) => bar.row + 1));
   return (
-    <div className="phone-week" data-testid="phone-week" style={{ ['--phone-week-rows' as string]: rows }}>
+    <div className="phone-week" data-testid="phone-week">
       <div className="phone-week-head">
-        {days.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={`phone-week-day${item === day ? ' is-selected' : ''}`}
-            data-testid={`phone-week-day-${item}`}
-            onClick={() => onDayChange(item)}
-          >
-            <span>{weekdayOf(item)}</span>
-            <span>{item.slice(8)}</span>
-          </button>
-        ))}
+        <span className="phone-week-corner">Команда</span>
+        <div className="phone-week-days">
+          {days.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`phone-week-day${item === day ? ' is-selected' : ''}`}
+              data-testid={`phone-week-day-${item}`}
+              onClick={() => onDayChange(item)}
+            >
+              <span>{weekdayOf(item)}</span>
+              <span>{Number(item.slice(8))}</span>
+            </button>
+          ))}
+        </div>
       </div>
-      {employees.map((employee) => (
-        <div key={employee.id} className="phone-week-row" data-testid={`phone-week-row-${employee.id}`}>
-          <span className="phone-week-name">
-            {employee.fullName} · {ws.roles.find((role) => role.id === employee.roleId)?.name ?? ''}
-          </span>
-          <div className="phone-week-bars">
-            {bars
-              .filter((bar) => bar.employeeId === employee.id)
-              .map((bar) => (
+      {employees.map((employee) => {
+        const employeeBars = bars.filter((bar) => bar.employeeId === employee.id);
+        const lanes = lanesOf(employeeBars);
+        return (
+          <div key={employee.id} className="phone-week-row" data-testid={`phone-week-row-${employee.id}`}>
+            <div className="phone-week-name">
+              {employee.fullName}
+              <span className="muted">
+                {' '}
+                · {ws.roles.find((role) => role.id === employee.roleId)?.name ?? ''}
+              </span>
+            </div>
+            <div className="phone-week-bars" style={{ height: `${lanes * 20 + 2}px` }}>
+              {employeeBars.map((bar) => (
                 <button
                   key={`${bar.taskId}-${bar.start}`}
                   type="button"
@@ -262,67 +391,79 @@ function WeekGrid({
                   style={{
                     left: `${positionOf(bar.start, days) * 100}%`,
                     width: `${widthOf(bar, days) * 100}%`,
-                    top: `${bar.row * 20}px`,
+                    top: `${bar.row * 20 + 1}px`,
                     background: employee.color,
                   }}
+                  title={`${bar.jiraKey} · ${bar.title}`}
                   data-testid={`phone-week-bar-${bar.jiraKey}`}
                   onClick={() => onOpenTask(bar.taskId)}
                 >
                   {bar.jiraKey}
                 </button>
               ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-/** The calendar of one employee for two months. */
+/** The calendar of one employee for two months: two separate months with weekdays. */
 function EmployeeCalendar({
-  ws,
+  anchor,
   day,
-  employeeId,
+  bars,
   onDayChange,
 }: {
-  ws: Workspace;
+  anchor: DateOnly;
   day: DateOnly;
-  employeeId: string | null;
+  bars: PhoneBar[];
   onDayChange: (day: DateOnly) => void;
 }) {
-  const range = useMemo(() => twoMonthsRange(day), [day]);
-  const days = useMemo(() => daysOf(range.from, range.to), [range.from, range.to]);
-  const weeks = useMemo(() => weeksOf(days), [days]);
-  const bars = useMemo(
-    () => (employeeId ? employeeBars(ws, employeeId, range.from, range.to) : []),
-    [employeeId, range.from, range.to, ws],
-  );
+  const months = useMemo(() => monthsOf(anchor), [anchor]);
   return (
     <div className="phone-calendar" data-testid="phone-calendar">
-      <div className="phone-calendar-head">
-        {weeks.map((week, index) => (
-          <span key={index} className="phone-calendar-month">
-            {week[0] ? monthLabel(week[0]) : ''}
-          </span>
-        ))}
-      </div>
-      <div className="phone-calendar-grid">
-        {days.map((item) => {
-          const count = bars.filter((bar) => bar.start <= item && bar.end >= item).length;
-          return (
-            <button
-              key={item}
-              type="button"
-              className={`phone-calendar-day${item === day ? ' is-selected' : ''}${count > 0 ? ' has-work' : ''}`}
-              data-testid={`phone-calendar-day-${item}`}
-              onClick={() => onDayChange(item)}
-            >
-              {item.slice(8)}
-              {count > 0 ? <span className="phone-calendar-count">{count}</span> : null}
-            </button>
-          );
-        })}
-      </div>
+      {months.map((monthStart) => {
+        const key = monthStart.slice(0, 7);
+        const cells = monthGrid(monthStart);
+        return (
+          <section
+            key={key}
+            className="phone-calendar-month"
+            data-testid={`phone-calendar-month-${key}`}
+          >
+            <h4 className="phone-calendar-month-title" data-testid={`phone-calendar-title-${key}`}>
+              {monthTitle(monthStart)}
+            </h4>
+            <div className="phone-calendar-weekdays" data-testid={`phone-calendar-weekdays-${key}`}>
+              {WEEKDAYS.map((label) => (
+                <span key={label}>{label}</span>
+              ))}
+            </div>
+            <div className="phone-calendar-grid">
+              {cells.map((item, index) => {
+                if (!item) {
+                  return <span key={`pad-${index}`} className="phone-calendar-pad" aria-hidden="true" />;
+                }
+                const count = bars.filter((bar) => bar.start <= item && bar.end >= item).length;
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`phone-calendar-day${item === day ? ' is-selected' : ''}${count > 0 ? ' has-work' : ''}`}
+                    data-testid={`phone-calendar-day-${item}`}
+                    onClick={() => onDayChange(item)}
+                  >
+                    {Number(item.slice(8))}
+                    {count > 0 ? <span className="phone-calendar-count">{count}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

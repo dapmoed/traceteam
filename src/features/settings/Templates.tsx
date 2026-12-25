@@ -1,6 +1,7 @@
 /** Templates editor in settings: rows, repeats and local-ID edges (T11). */
 import { useMemo, useState } from 'react';
 import type { Workspace } from '../../domain/model';
+import { OperationGate } from '../../application/store';
 import type { DispatchCommand } from '../team/EmployeeForm';
 
 export interface TemplatesProps {
@@ -35,13 +36,17 @@ export function Templates({ ws, dispatch }: TemplatesProps) {
   const [predRowId, setPredRowId] = useState('');
   const [succRowId, setSuccRowId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [gate] = useState(() => new OperationGate());
 
   const run = async (command: Parameters<DispatchCommand>[0]): Promise<boolean> => {
-    const res = await dispatch(command);
+    const operationId = gate.begin(JSON.stringify(command));
+    const res = await dispatch(command, { context: { operationId } });
     if (!res.ok) {
+      gate.failed(operationId, res.error.code);
       setError(res.error.message);
       return false;
     }
+    gate.done(operationId);
     setError(null);
     return true;
   };
