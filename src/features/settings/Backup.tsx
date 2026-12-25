@@ -1,18 +1,22 @@
 /** Backup screen: the copies of the database and the restore (T34). */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Preferences } from '../../platform/preferences';
 import { savePreferences } from '../../platform/preferences';
-import type { BackupCopy, MaintenanceStatus } from '../../application/maintenance';
+import type { BackupCopy, MaintenanceResult, MaintenanceStatus } from '../../application/maintenance';
+import { err, ok, type Result } from '../../application/contracts';
 import {
   backupKindLabel,
+  backupStamp,
   copyDate,
   formatSize,
+  loadBackupSchedulerState,
+  MAINTENANCE_EVENT,
   missedDays,
-  pendingBackup,
   restoreWarning,
   rotationPlan,
 } from '../../application/maintenance';
 import { maintenancePort, type MaintenancePort } from '../../platform/maintenance';
+import { localDateString } from '../../platform/displayDate';
 import './settings.css';
 
 export interface BackupProps {
@@ -21,14 +25,17 @@ export interface BackupProps {
   today?: string;
   /** The port is injected by the tests; the screen makes its own by default. */
   port?: MaintenancePort;
+  /**
+   * Restore coordination with the workspace (Desktop): flush unsaved drafts
+   * and block new commands before the file is replaced, then re-read the
+   * database and reset the forms of the previous generation.
+   */
+  onRestoreBegin?: () => Promise<Result<void>>;
+  onRestoreEnd?: () => Promise<Result<void>>;
 }
 
-function stampOf(day: string): string {
-  return `${day}T${new Date().toTimeString().slice(0, 8).replace(/:/g, '-')}`;
-}
-
-export function Backup({ prefs, onChanged, today, port }: BackupProps) {
-  const current = today ?? new Date().toISOString().slice(0, 10);
+export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestoreEnd }: BackupProps) {
+  const current = today ?? localDateString();
   const activePort = useMemo(() => port ?? maintenancePort(current), [port, current]);
   const [status, setStatus] = useState<MaintenanceStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -37,45 +44,44 @@ export function Backup({ prefs, onChanged, today, port }: BackupProps) {
   const [selected, setSelected] = useState<BackupCopy | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [verified, setVerified] = useState<string | null>(null);
-  const catchUpDone = useRef(false);
 
   const folder = prefs.backup.folder;
   const keep = prefs.backup.keep;
 
   // The state of the copies is read when the screen opens and after every
-  // change of the folder or of the depth of the storage.
+  // change of the folder or of the depth of the storage. The daily copy and
+  // the catch-up copy are made by the scheduler of the application lifecycle
+  // (review #05); the screen only shows its state and follows its events.
   useEffect(() => {
     let alive = true;
-    void activePort.status(folder, keep, current).then((result) => {
-      if (!alive) return;
-      if (result.ok) setStatus(result.value);
-      else setError(result.error.message);
-    });
+    const refreshStatus = () => {
+      void activePort.status(folder, keep, current).then((result) => {
+        if (!alive) return;
+        if (result.ok) setStatus(result.value);
+        else setError(result.error.message);
+      });
+    };
+    const applySchedulerState = () => {
+      const scheduler = loadBackupSchedulerState();
+      if (scheduler.lastRunDay === current && scheduler.lastMessage) {
+        setNotice(scheduler.lastMessage);
+      }
+      if (scheduler.lastError && scheduler.lastErrorDay === current) {
+        setError(scheduler.lastError);
+      }
+    };
+    refreshStatus();
+    applySchedulerState();
+    const onMaintenance = () => {
+      applySchedulerState();
+      refreshStatus();
+    };
+    window.addEventListener(MAINTENANCE_EVENT, onMaintenance);
     return () => {
       alive = false;
+      window.removeEventListener(MAINTENANCE_EVENT, onMaintenance);
     };
   }, [activePort, current, folder, keep]);
-
-  // A missed copy of the day is made up once: one catch-up copy, not one for
-  // every missed day.
-  useEffect(() => {
-    if (!status || catchUpDone.current) return;
-    const pending = pendingBackup(status.copies, current);
-    if (!pending) return;
-    catchUpDone.current = true;
-    void activePort.run(folder, keep, pending.day, false, stampOf(pending.day)).then((result) => {
-      if (result.ok) {
-        setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
-        setNotice(
-          pending.catchUp
-            ? `Создана догоняющая копия за ${pending.day}: приложение не было открыто в этот день`
-            : `Создана дневная копия за ${pending.day}`,
-        );
-      } else {
-        setError(result.error.message);
-      }
-    });
-  }, [activePort, current, folder, keep, status]);
 
   const handleKeep = useCallback(
     (value: number) => {
@@ -106,7 +112,7 @@ export function Backup({ prefs, onChanged, today, port }: BackupProps) {
 
   const handleCreate = useCallback(async () => {
     setBusy(true);
-    const result = await activePort.run(folder, keep, current, true, stampOf(current));
+    const result = await activePort.run(folder, keep, current, true, backupStamp(current));
     setBusy(false);
     if (result.ok) {
       setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
@@ -147,18 +153,66 @@ export function Backup({ prefs, onChanged, today, port }: BackupProps) {
   const handleRestore = useCallback(async () => {
     if (!selected || !confirmed) return;
     setBusy(true);
-    const result = await activePort.restore(folder, selected.path);
-    setBusy(false);
+    setNotice(null);
+    setError(null);
+    let restoreResult: Result<MaintenanceResult> | null = null;
+    let reloadResult: Result<void> = ok(undefined);
+    try {
+      let beginResult: Result<void>;
+      try {
+        beginResult = onRestoreBegin ? await onRestoreBegin() : ok(undefined);
+      } catch {
+        beginResult = err({
+          code: 'RESTORE_PREPARE_FAILED',
+          message: 'Не удалось подготовить восстановление базы',
+          retryable: true,
+        });
+      }
+      if (!beginResult.ok) {
+        setError(beginResult.error.message);
+        return;
+      }
+      try {
+        restoreResult = await activePort.restore(folder, selected.path);
+      } catch {
+        restoreResult = err({
+          code: 'RESTORE_FAILED',
+          message: 'Не удалось восстановить базу из копии',
+          retryable: true,
+        });
+      }
+    } finally {
+      if (restoreResult !== null) {
+        try {
+          reloadResult = onRestoreEnd ? await onRestoreEnd() : ok(undefined);
+        } catch {
+          reloadResult = err({
+            code: 'RESTORE_RELOAD_FAILED',
+            message: 'Не удалось перечитать базу после восстановления',
+            retryable: true,
+          });
+        }
+      }
+      setBusy(false);
+    }
+    if (!restoreResult) return;
+    const result = restoreResult;
     if (result.ok) {
       setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
       setNotice(result.value.message);
-      setError(null);
       setSelected(null);
       setConfirmed(false);
-    } else {
+      if (reloadResult.ok) {
+        setError(null);
+      } else {
+        setError(`База восстановлена, но экран не обновлён: ${reloadResult.error.message}`);
+      }
+    } else if (reloadResult.ok) {
       setError(result.error.message);
+    } else {
+      setError(`${result.error.message}. ${reloadResult.error.message}`);
     }
-  }, [activePort, confirmed, folder, selected]);
+  }, [activePort, confirmed, folder, onRestoreBegin, onRestoreEnd, selected]);
 
   const missed = useMemo(() => (status ? missedDays(status.copies, current) : []), [current, status]);
   const rotation = useMemo(

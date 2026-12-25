@@ -4,8 +4,5 @@
   "description": "Права iPhone: только просмотр, локальные настройки и сопряжение",
   "platforms": ["iOS"],
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "opener:default"
-  ]
+  "permissions": ["core:default"]
 }

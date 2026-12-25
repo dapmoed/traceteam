@@ -51,7 +51,7 @@ export function MeetingHistory({ ws }: MeetingHistoryProps) {
           ))}
         </ul>
       )}
-      {snapshot ? <MeetingNotes snapshot={snapshot} editable={false} /> : null}
+      {snapshot ? <MeetingNotes snapshot={snapshot} /> : null}
     </section>
   );
 }

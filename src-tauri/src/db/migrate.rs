@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::backup::backup_before_migration;
+use crate::util::is_date_only;
 
 pub struct Migration {
     pub version: i64,
@@ -130,6 +131,18 @@ fn apply_migration(tx: &rusqlite::Transaction<'_>, m: &Migration) -> rusqlite::R
     Ok(())
 }
 
+/// The working day of the main machine. A change of the local day is a new
+/// revision for the clients (C6); the old events keep their timestamps.
+fn update_working_day(tx: &rusqlite::Transaction<'_>, today: &str) -> rusqlite::Result<()> {
+    let current: Option<String> = tx
+        .query_row("SELECT as_of_day FROM meta WHERE id = 1", [], |row| row.get(0))
+        .optional()?;
+    if current.as_deref() != Some(today) {
+        tx.execute("UPDATE meta SET as_of_day = ?1, rev = rev + 1 WHERE id = 1", params![today])?;
+    }
+    Ok(())
+}
+
 /// Migrate a connection. A fresh database is initialized directly; an existing
 /// older database is backed up and verified before any migration runs.
 pub fn migrate_connection(
@@ -137,6 +150,9 @@ pub fn migrate_connection(
     db_path: Option<&Path>,
     options: &MigrateOptions,
 ) -> Result<MigrationReport, String> {
+    if !is_date_only(&options.today) {
+        return Err(format!("Некорректная рабочая дата: {}", options.today));
+    }
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| format!("Не удалось включить внешние ключи: {e}"))?;
     let initialized = table_exists(conn, "meta").map_err(|e| e.to_string())?
@@ -144,6 +160,11 @@ pub fn migrate_connection(
     let from_version = if initialized { current_schema_version(conn).map_err(|e| e.to_string())? } else { 0 };
     let latest = latest_version();
     if initialized && from_version >= latest {
+        // The scheme is current: only the working day of the main machine is
+        // brought up to date (after sleep, at midnight or after a restart).
+        let tx = conn.transaction().map_err(|e| format!("Не удалось начать транзакцию рабочего дня: {e}"))?;
+        update_working_day(&tx, &options.today).map_err(|e| format!("Не удалось обновить рабочий день: {e}"))?;
+        tx.commit().map_err(|e| format!("Не удалось зафиксировать рабочий день: {e}"))?;
         return Ok(MigrationReport { initialized: false, from_version, to_version: from_version, backup_path: None });
     }
 
@@ -168,6 +189,7 @@ pub fn migrate_connection(
     for m in MIGRATIONS.iter().filter(|m| m.version > from_version && (!(!initialized && m.version == 1))) {
         apply_migration(&tx, m).map_err(|e| format!("Миграция {} не применена: {e}", m.name))?;
     }
+    update_working_day(&tx, &options.today).map_err(|e| format!("Не удалось обновить рабочий день: {e}"))?;
     tx.commit().map_err(|e| format!("Не удалось зафиксировать миграцию: {e}"))?;
     Ok(MigrationReport {
         initialized: !initialized,

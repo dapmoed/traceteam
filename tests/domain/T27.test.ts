@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../../src/dev/demo';
-import { buildAgenda } from '../../src/domain/agenda';
+import { analystIds, buildAgenda } from '../../src/domain/agenda';
 import {
   agendaBlocks,
   analystProgress,
@@ -9,6 +9,8 @@ import {
   employeeItems,
   employeeProgress,
   markDiscussed,
+  refreshMeetingAgenda,
+  type Meeting,
 } from '../../src/application/meeting';
 import type { Workspace } from '../../src/domain/model';
 
@@ -114,6 +116,201 @@ describe('T27 agenda of the first stage', () => {
     if (index < agenda.blocks.length - 1) {
       expect(agenda.blocks[index + 1].leadId).not.toBe(ivanov.id);
     }
+  });
+});
+
+function openStandaloneOf(ws: Workspace, employeeId: string): string[] {
+  return ws.tasks
+    .filter((task) => {
+      if (task.kind !== 'atomic' || task.parentId || task.trashGroupId) return false;
+      const atomic = ws.atomics.find((a) => a.taskId === task.id);
+      if (!atomic || atomic.status === 'closed') return false;
+      const cycle = ws.cycles.find((c) => c.taskId === task.id && c.employeeId === employeeId);
+      return Boolean(cycle);
+    })
+    .map((task) => task.id);
+}
+
+function closeTask(ws: Workspace, taskId: string, closedAt: string, closedOn = closedAt.slice(0, 10)): void {
+  const atomic = ws.atomics.find((a) => a.taskId === taskId)!;
+  atomic.status = 'closed';
+  const cycle = ws.cycles.find((c) => c.id === atomic.latestCycleId)!;
+  cycle.closedOn = closedOn;
+  ws.events.push({
+    id: `evt-review-${taskId}-${closedAt}`,
+    operationId: 'op-review',
+    rev: ws.rev + 1,
+    ordinal: ws.events.length + 1,
+    at: closedAt,
+    day: closedOn,
+    entityKind: 'atomic',
+    entityId: taskId,
+    type: 'status_changed',
+    before: { status: 'active' },
+    after: { status: 'closed' },
+    meetingId: null,
+    comment: null,
+  });
+}
+
+const agendaTopIds = (agenda: ReturnType<typeof buildAgenda>): string[] =>
+  agenda.blocks.flatMap((block) => [
+    ...block.parents.map((parent) => parent.taskId),
+    ...block.standalone.map((item) => item.taskId),
+  ]);
+
+describe('T27 review C2: agenda boundaries and role identity (review #17, #19)', () => {
+  it('T27 review the first meeting of the day excludes closed standalone work of November', () => {
+    const ws = demo();
+    const agenda = buildAgenda(ws, '2026-12-09', null);
+    const ids = agendaTopIds(agenda);
+    for (const key of ['TT-230', 'TT-240', 'TT-231', 'TT-241']) {
+      expect(ids).not.toContain(taskByKey(ws, key).id);
+    }
+    expect(agenda.count).toBe(18);
+  });
+
+  it('T27 review closures are selected by the exact event time: the start of the day and the boundary of the previous meeting', () => {
+    const ws = demo();
+    const ivanov = emp(ws, 'Иванов');
+    const open = openStandaloneOf(ws, ivanov.id);
+    expect(open.length).toBeGreaterThanOrEqual(5);
+    const [beforeDay, atDay, beforeEnd, atEnd, afterEnd] = open;
+
+    const localStart = new Date('2026-12-09T00:00:00');
+    const beforeStart = new Date(localStart.getTime() - 60 * 60 * 1000).toISOString();
+    const justAfterStart = new Date(localStart.getTime() + 60 * 1000).toISOString();
+    closeTask(ws, beforeDay, beforeStart, '2026-12-08');
+    closeTask(ws, atDay, justAfterStart, '2026-12-09');
+
+    const first = buildAgenda(ws, '2026-12-09', null);
+    const firstIds = agendaTopIds(first);
+    expect(firstIds).not.toContain(beforeDay);
+    expect(firstIds).toContain(atDay);
+
+    // The second meeting of the same day uses the exact end of the first meeting.
+    const previousEnd = '2026-12-09T11:00:00.000Z';
+    closeTask(ws, beforeEnd, '2026-12-09T10:00:00.000Z', '2026-12-09');
+    closeTask(ws, atEnd, previousEnd, '2026-12-09');
+    closeTask(ws, afterEnd, '2026-12-09T12:00:00.000Z', '2026-12-09');
+    const second = buildAgenda(ws, '2026-12-09', previousEnd);
+    const secondIds = agendaTopIds(second);
+    expect(secondIds).not.toContain(beforeEnd);
+    expect(secondIds).toContain(atEnd);
+    expect(secondIds).toContain(afterEnd);
+  });
+
+  it('T27 review the analyst role is found by its id after the role is renamed to BA', () => {
+    const ws = demo();
+    const ivanov = emp(ws, 'Иванов');
+    const employee = ws.employees.find((e) => e.id === ivanov.id)!;
+    const before = buildAgenda(ws, '2026-12-09', null);
+    const blockBefore = before.blocks.find((b) => b.leadId === ivanov.id)!;
+    expect(blockBefore.standalone.length).toBeGreaterThan(0);
+
+    ws.roles = ws.roles.map((role) => (role.id === employee.roleId ? { ...role, name: 'BA' } : role));
+    expect(analystIds(ws)).toContain(ivanov.id);
+    const after = buildAgenda(ws, '2026-12-09', null);
+    expect(after.blocks.find((b) => b.leadId === ivanov.id)?.standalone.length).toBe(blockBefore.standalone.length);
+  });
+
+  it('T27 review the first stage refreshes fields keeping the stored order and marks without adding new works', () => {
+    const ws = demo();
+    const ivanov = emp(ws, 'Иванов');
+    const parent = taskByKey(ws, 'TT-125');
+    const secondParent = {
+      id: 'composite-review-2',
+      kind: 'composite' as const,
+      parentId: null,
+      title: 'Вторая составная',
+      description: null,
+      jiraKey: 'TT-901',
+      position: 1,
+      createdAt: '2026-11-16T09:00:00.000Z',
+      trashGroupId: null,
+    };
+    const compositeOf = (taskId: string, deadline: string) => ({
+      taskId,
+      leadAnalystId: ivanov.id,
+      initialDeadline: deadline,
+      deadline,
+      closedOn: null,
+      correctedClosedOn: null,
+      deadlineAtClose: null,
+    });
+    ws.tasks = [...ws.tasks, secondParent];
+    ws.composites = [...ws.composites, compositeOf(secondParent.id, '2026-12-22')];
+    // The order fixed at the start: the second parent first, then TT-125 with its mark.
+    ws.agendaItems = [
+      {
+        meetingId: 'meeting-order',
+        stage: 1,
+        subjectKind: 'task',
+        subjectId: secondParent.id,
+        position: 0,
+        discussedAt: null,
+        skippedReason: null,
+      },
+      {
+        meetingId: 'meeting-order',
+        stage: 1,
+        subjectKind: 'task',
+        subjectId: parent.id,
+        position: 1,
+        discussedAt: '2026-12-09T09:10:00.000Z',
+        skippedReason: null,
+      },
+    ];
+    const meeting: Meeting = {
+      ...buildMeeting(ws, '2026-12-09', null, 'meeting-order'),
+      discussed: [parent.id],
+    };
+    // A new composite appears after the start; the deadline of TT-125 changes in the card.
+    const thirdParent = {
+      ...secondParent,
+      id: 'composite-review-3',
+      jiraKey: 'TT-902',
+      title: 'Новая после старта',
+      position: 2,
+    };
+    ws.tasks = [...ws.tasks, thirdParent];
+    ws.composites = [...ws.composites, compositeOf(thirdParent.id, '2026-12-28')];
+    ws.composites = ws.composites.map((c) =>
+      c.taskId === parent.id ? { ...c, deadline: '2026-12-25' } : c,
+    );
+
+    const refreshed = refreshMeetingAgenda(ws, meeting);
+    const block = refreshed.agenda.blocks.find((b) => b.leadId === ivanov.id)!;
+    expect(block.parents.map((p) => p.taskId)).toEqual([secondParent.id, parent.id]);
+    expect(block.parents[1].deadline).toBe('2026-12-25');
+    expect(refreshed.discussed).toEqual([parent.id]);
+    expect(block.parents.map((p) => p.taskId)).not.toContain(thirdParent.id);
+
+    // A fully closed parent leaves the agenda; the other row keeps its place.
+    for (const child of ws.tasks.filter((t) => t.parentId === parent.id)) {
+      ws.atomics = ws.atomics.map((a) =>
+        a.taskId === child.id ? { ...a, status: 'closed' as const } : a,
+      );
+    }
+    const afterClose = refreshMeetingAgenda(ws, meeting);
+    const blockAfter = afterClose.agenda.blocks.find((b) => b.leadId === ivanov.id)!;
+    expect(blockAfter.parents.map((p) => p.taskId)).toEqual([secondParent.id]);
+    expect(afterClose.agenda.count).toBe(
+      blockAfter.parents.length + blockAfter.standalone.length,
+    );
+  });
+
+  it('T27 review the second stage applies the same closure interval as the first stage', () => {
+    const ws = demo();
+    const siderov = emp(ws, 'Сидоров');
+    const closedTask = ws.tasks.find((task) => {
+      if (task.kind !== 'atomic' || task.parentId) return false;
+      const atomic = ws.atomics.find((a) => a.taskId === task.id);
+      return atomic?.status === 'closed' && ws.cycles.some((c) => c.taskId === task.id && c.employeeId === siderov.id);
+    });
+    expect(closedTask).toBeTruthy();
+    const meeting = buildMeeting(ws, '2026-12-09');
+    expect(employeeItems(ws, meeting, siderov.id).some((item) => item.taskId === closedTask!.id)).toBe(false);
   });
 });
 

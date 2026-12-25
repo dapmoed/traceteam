@@ -18,6 +18,7 @@ import {
 } from '../../src/platform/snapshot';
 import { analyticsView } from '../../src/application/analytics';
 import { reportFilter } from '../../src/domain/reportFilter';
+import { buildExport, exportFiles } from '../../src/application/export';
 import type { Workspace } from '../../src/domain/model';
 
 const FIXTURE = resolve(__dirname, '../fixtures/contracts/snapshot-v1.json');
@@ -132,6 +133,35 @@ describe('T35 the check of the snapshot', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('SNAPSHOT_CHECKSUM_MISMATCH');
+  });
+});
+
+describe('T35 the private notes stay with the owner and out of the reports (№02)', () => {
+  it('T35 the private note is in the notes of the snapshot and absent from the events and reports', () => {
+    const snapshot = readFixture();
+    const payload = snapshot.payload as Workspace;
+    const privateNotes = payload.notes.filter((note) => note.scope === 'employee_private');
+    expect(privateNotes.length).toBeGreaterThan(0);
+    const body = privateNotes[0].body;
+    expect(body.length).toBeGreaterThan(8);
+
+    // The phone of the owner receives the note in the list of notes.
+    expect(payload.notes.some((note) => note.id === privateNotes[0].id)).toBe(true);
+
+    // The history and the serialized fields of the snapshot do not hold the text.
+    expect(JSON.stringify(payload.events)).not.toContain(body);
+    expect(JSON.stringify(payload.meetings)).not.toContain(body);
+    expect(JSON.stringify(payload.atomics)).not.toContain(body);
+
+    // The reports and the export do not hold the text.
+    const filter = reportFilter({ from: '2026-12-07', to: '2026-12-13' });
+    const view = analyticsView(payload, filter);
+    expect(JSON.stringify(view)).not.toContain(body);
+    const book = buildExport(payload, view, filter);
+    expect(JSON.stringify(book)).not.toContain(body);
+    for (const file of exportFiles(book, 'csv')) {
+      expect(file.content ?? '').not.toContain(body);
+    }
   });
 });
 

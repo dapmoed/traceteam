@@ -5,13 +5,14 @@ import type {
   Context,
   Cycle,
   DateOnly,
+  DayKind,
   Employee,
   Task,
   WorkCalendar,
   Workspace,
 } from '../domain/model';
 import { cloneWs, isDateOnly } from '../domain/model';
-import { effectiveCalendar } from '../domain/calendar';
+import { effectiveCalendar, validateCalendar } from '../domain/calendar';
 import { validateEdge } from '../domain/dependencies';
 import { allocate, type AllocationResult } from '../domain/allocation';
 import { CycleTransitionError, transition } from '../domain/cycles';
@@ -28,7 +29,7 @@ import { err, ok, type Change, type Command, type CreateAtomicInput, type Create
 import type { DecidedChangeSet } from './contracts';
 import { change, fieldError, finalize, newId, taskCycle, writeUpsert } from './changeset';
 import { purgePlan, restoreGroup, trashTree } from './trash';
-import { calendarWithAbsences, shiftAfterAbsence } from './calendarChanges';
+import { calendarWithAbsences, calendarWithImportDays, shiftAfterAbsence } from './calendarChanges';
 import { finalizeMeeting } from './meetingSnapshot';
 import { scheduleChange } from './scheduleCommands';
 
@@ -684,18 +685,31 @@ function decideSaveNote(ws: Workspace, cmd: Extract<Command, { type: 'saveNote' 
     return fieldError('noteId', 'Нельзя изменить привязку заметки');
   }
   const stamp = cmd.at ?? ctx.now;
+  // A comment written inside a meeting belongs to it (review #18); private notes stay unbound.
+  const linkedMeetingId =
+    cmd.scope === 'employee_private'
+      ? null
+      : (cmd.meetingId ?? ctx.meetingId ?? (cmd.scope === 'meeting' ? cmd.subjectId : null));
   const note = existing
     ? { ...existing, body, updatedAt: stamp }
     : {
         id,
         scope: cmd.scope,
         subjectId: cmd.subjectId,
-        meetingId: cmd.meetingId ?? null,
+        meetingId: linkedMeetingId,
         body,
         createdAt: stamp,
         updatedAt: stamp,
       };
-  return finalize(ws, ctx, [writeUpsert('note', id, note)], [change('note', id, existing ? 'updated' : 'created', existing ? { body: existing.body } : null, { body: note.body, scope: note.scope, subjectId: note.subjectId })]);
+  // The common note of a draft is also kept in the meeting record itself; a
+  // finished meeting stays immutable (review #15, #16).
+  const meetingId = cmd.scope === 'meeting' ? (cmd.meetingId ?? cmd.subjectId) : null;
+  const meeting = meetingId ? ws.meetings.find((m) => m.id === meetingId) : null;
+  if (meeting?.finalSnapshotJson) return fieldError('meetingId', 'Завершённая встреча неизменяема');
+  const writes: Write[] = [];
+  if (meeting) writes.push(writeUpsert('meeting', meeting.id, { ...meeting, notes: body }));
+  writes.push(writeUpsert('note', id, note));
+  return finalize(ws, ctx, writes, [change('note', id, existing ? 'updated' : 'created', existing ? { body: existing.body } : null, { body: note.body, scope: note.scope, subjectId: note.subjectId })]);
 }
 
 
@@ -1024,6 +1038,8 @@ function decidePurgeDue(ws: Workspace, cmd: Extract<Command, { type: 'purgeDue' 
 }
 
 
+const CALENDAR_DAY_KINDS: readonly DayKind[] = ['workday', 'weekend', 'holiday', 'short', 'working_weekend'];
+
 /** T24: import the annual calendar into the import layer; manual corrections keep priority. */
 function decideImportCalendar(
   ws: Workspace,
@@ -1034,9 +1050,51 @@ function decideImportCalendar(
     return fieldError('year', 'Некорректный год календаря');
   }
   if (!cmd.country.trim()) return fieldError('country', 'Не указан регион календаря');
+  if (!cmd.source.trim()) return fieldError('source', 'Не указан источник календаря');
+  // Every line is validated before anything is written: one bad row rejects the
+  // whole ChangeSet, so the import is applied atomically (review #04).
+  const seen = new Set<string>();
+  for (const day of cmd.days) {
+    if (!isDateOnly(day.day)) return fieldError('days', 'Некорректная дата в календаре');
+    if (day.day.slice(0, 4) !== String(cmd.year)) {
+      return fieldError('days', `Дата ${day.day} не относится к ${cmd.year} году`);
+    }
+    if (seen.has(day.day)) return fieldError('days', `День ${day.day} указан дважды`);
+    if (!CALENDAR_DAY_KINDS.includes(day.kind)) {
+      return fieldError('kind', `Недопустимый вид дня ${day.day}`);
+    }
+    if (!Number.isInteger(day.minutes) || day.minutes < 0 || day.minutes > 1440) {
+      return fieldError('minutes', `Некорректная длительность дня ${day.day}`);
+    }
+    if (day.label !== null && typeof day.label !== 'string') {
+      return fieldError('label', `Некорректное название дня ${day.day}`);
+    }
+    seen.add(day.day);
+  }
+
   const importId = newId(ctx, 0, 'cal');
   const writes: Write[] = [];
   const changes: Change[] = [];
+  const importRecord = {
+    id: importId,
+    year: cmd.year,
+    country: cmd.country,
+    source: cmd.source,
+    importedAt: cmd.importedAt,
+  };
+  // calendar_day.import_id references calendar_imports(id): the import record
+  // is always written first (review #04, C4).
+  writes.push(writeUpsert('calendar_import', importId, importRecord));
+  changes.push(change('calendar_import', importId, 'created', null, importRecord));
+
+  // Replace the import layer of this year only: days missing from the new
+  // version are removed, other years and manual corrections stay untouched.
+  for (const [day, existing] of Object.entries(ws.calendar.imports ?? {})) {
+    if (!(existing.year === cmd.year || day.startsWith(`${cmd.year}-`))) continue;
+    if (seen.has(day)) continue;
+    writes.push({ entity: 'calendar_day', op: 'delete', id: day, data: { day, layer: 'import' } });
+    changes.push(change('calendar_day', day, 'removed', existing, null));
+  }
   for (const day of cmd.days) {
     const data = {
       day: day.day,
@@ -1050,18 +1108,74 @@ function decideImportCalendar(
       importDay: day.day,
     };
     writes.push(writeUpsert('calendar_day', day.day, data));
-    changes.push(change('calendar_day', day.day, 'imported', null, data));
+    changes.push(
+      change('calendar_day', day.day, 'imported', ws.calendar.imports?.[day.day] ?? null, data),
+    );
   }
-  const importRecord = {
-    id: importId,
-    year: cmd.year,
-    country: cmd.country,
-    source: cmd.source,
-    importedAt: cmd.importedAt,
-  };
-  writes.push(writeUpsert('calendar_import', importId, importRecord));
-  changes.push(change('calendar_import', importId, 'created', null, importRecord));
+
+  if (cmd.moves && cmd.moves.length > 0) {
+    const nextCalendar = calendarWithImportDays(
+      ws,
+      cmd.year,
+      cmd.days.map((day) => ({ ...day, year: cmd.year, source: cmd.source })),
+      cmd.source,
+    );
+    const nextWs: Workspace = { ...ws, calendar: nextCalendar };
+    const movedTasks = new Set<string>();
+    for (const planned of cmd.moves) {
+      if (!isDateOnly(planned.grabbedDay) || !isDateOnly(planned.to) || !isDateOnly(planned.targetDay)) {
+        return fieldError('moves', 'Некорректная дата переноса работы');
+      }
+      if (planned.grabbedDay > planned.to) {
+        return fieldError('moves', 'Дата окончания переноса раньше даты начала');
+      }
+      if (movedTasks.has(planned.taskId)) {
+        return fieldError('moves', 'Работа указана для переноса дважды');
+      }
+      movedTasks.add(planned.taskId);
+      const res = scheduleChange(
+        nextWs,
+        planned.taskId,
+        (cycle, cal) => shiftAfterAbsence(cycle, planned.employeeId, planned.grabbedDay, planned.to, cal),
+        ctx,
+        'moved',
+      );
+      if (!res.ok) return res;
+      writes.push(...res.value.writes);
+      changes.push(...res.value.changes);
+    }
+  }
   return finalize(ws, ctx, writes, changes);
+}
+
+/** T24: change the standard working week (0 means a day off, up to 24 hours). */
+function decideSetCalendarWeek(
+  ws: Workspace,
+  cmd: Extract<Command, { type: 'setCalendarWeek' }>,
+  ctx: Context,
+): Result<DecidedChangeSet> {
+  if (!Number.isInteger(cmd.weekday) || cmd.weekday < 0 || cmd.weekday > 6) {
+    return fieldError('weekday', 'Некорректный день недели');
+  }
+  if (!Number.isInteger(cmd.minutes) || cmd.minutes < 0 || cmd.minutes > 1440) {
+    return fieldError('minutes', 'Некорректная длительность рабочего дня');
+  }
+  const previous = ws.calendar.weeklyMinutes[cmd.weekday] ?? 0;
+  if (previous === cmd.minutes) return finalize(ws, ctx, [], []);
+  const nextWeekly = [...ws.calendar.weeklyMinutes];
+  nextWeekly[cmd.weekday] = cmd.minutes;
+  const issues = validateCalendar({ ...ws.calendar, weeklyMinutes: nextWeekly });
+  if (issues.length > 0) return fieldError('minutes', issues[0]);
+  const data = { weekday: cmd.weekday, minutes: cmd.minutes };
+  return finalize(ws, ctx, [writeUpsert('calendar_weekly', String(cmd.weekday), data)], [
+    change(
+      'calendar_weekly',
+      String(cmd.weekday),
+      'updated',
+      { weekday: cmd.weekday, minutes: previous },
+      data,
+    ),
+  ]);
 }
 
 /** T24: manual correction of a day (override layer, priority over the import). */
@@ -1138,24 +1252,112 @@ function decideApplyAbsences(
 }
 
 
+/** T27 (review #14, #16): open the one unfinished draft or create it with a unique id. */
+function decideStartMeeting(
+  ws: Workspace,
+  cmd: Extract<Command, { type: 'startMeeting' }>,
+  ctx: Context,
+): Result<DecidedChangeSet> {
+  if (!cmd.meetingId) return fieldError('meetingId', 'Не указан идентификатор встречи');
+  if (!cmd.startedAt) return fieldError('startedAt', 'Некорректное время встречи');
+  const existing = ws.meetings.find((m) => !m.endedAt && !m.finalSnapshotJson);
+  if (existing) {
+    if (existing.id === cmd.meetingId) return finalize(ws, ctx, [], []);
+    return fieldError('meetingId', 'Незавершённая встреча уже открыта');
+  }
+  if (ws.meetings.some((m) => m.id === cmd.meetingId)) {
+    return fieldError('meetingId', 'Идентификатор встречи уже используется');
+  }
+  const record = {
+    id: cmd.meetingId,
+    startedAt: cmd.startedAt,
+    endedAt: null,
+    previousEnd: cmd.previousEnd ?? null,
+    stage: 1,
+    cursorId: null,
+    notes: '',
+    finalSnapshotJson: null,
+  };
+  const writes: Write[] = [writeUpsert('meeting', cmd.meetingId, record)];
+  const seen = new Set<string>();
+  let position = 0;
+  for (const seed of cmd.agenda ?? []) {
+    if (!seed?.subjectId) continue;
+    const kind = seed.subjectKind || 'task';
+    const key = `${kind}:${seed.subjectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const item = {
+      meetingId: cmd.meetingId,
+      stage: 1,
+      subjectKind: kind,
+      subjectId: seed.subjectId,
+      position,
+      discussedAt: null,
+      skippedReason: null,
+    };
+    position += 1;
+    writes.push(writeUpsert('agenda_item', `${cmd.meetingId}:1:${key}`, item));
+  }
+  return finalize(ws, ctx, writes, [
+    change('meeting', cmd.meetingId, 'created', null, { id: cmd.meetingId, startedAt: cmd.startedAt }),
+  ]);
+}
+
+/** T27 (review #14): persist the discussion mark of the first stage in the draft. */
+function decideSetMeetingDiscussed(
+  ws: Workspace,
+  cmd: Extract<Command, { type: 'setMeetingDiscussed' }>,
+  ctx: Context,
+): Result<DecidedChangeSet> {
+  const meeting = ws.meetings.find((m) => m.id === cmd.meetingId);
+  if (!meeting) return fieldError('meetingId', 'Встреча не найдена');
+  if (meeting.finalSnapshotJson) return fieldError('meetingId', 'Завершённая встреча неизменяема');
+  const existing = ws.agendaItems.find(
+    (item) =>
+      item.meetingId === cmd.meetingId &&
+      item.stage === 1 &&
+      item.subjectId === cmd.taskId,
+  );
+  const wasDiscussed = Boolean(existing?.discussedAt);
+  if (existing && wasDiscussed === cmd.discussed) return finalize(ws, ctx, [], []);
+  if (!existing && !cmd.discussed) return finalize(ws, ctx, [], []);
+  const subjectKind = existing?.subjectKind ?? 'task';
+  const item = {
+    meetingId: cmd.meetingId,
+    stage: 1,
+    subjectKind,
+    subjectId: cmd.taskId,
+    position: existing?.position ?? cmd.position ?? 0,
+    discussedAt: cmd.discussed ? ctx.now : null,
+    skippedReason: existing?.skippedReason ?? null,
+  };
+  return finalize(ws, ctx, [
+    writeUpsert('agenda_item', `${cmd.meetingId}:1:${subjectKind}:${cmd.taskId}`, item),
+  ], []);
+}
+
 /** T28: finish the meeting and store its immutable snapshot. */
 function decideFinalizeMeeting(
   ws: Workspace,
   cmd: Extract<Command, { type: 'finalizeMeeting' }>,
   ctx: Context,
 ): Result<DecidedChangeSet> {
+  const existing = ws.meetings.find((m) => m.id === cmd.meetingId);
+  if (existing?.finalSnapshotJson) return fieldError('meetingId', 'Встреча уже завершена');
   const snapshot = finalizeMeeting(ws, cmd.meetingId, ctx, {
     discussed: cmd.discussed,
     notes: cmd.notes,
     startedAt: cmd.startedAt,
+    previousEnd: existing?.previousEnd ?? null,
   });
   const record = {
     id: cmd.meetingId,
     startedAt: cmd.startedAt,
     endedAt: ctx.now,
-    previousEnd: null,
+    previousEnd: existing?.previousEnd ?? null,
     stage: 2,
-    cursorId: null,
+    cursorId: existing?.cursorId ?? null,
     notes: cmd.notes,
     finalSnapshotJson: JSON.stringify(snapshot),
   };
@@ -1254,12 +1456,18 @@ export function decide(ws: Workspace, command: Command, ctx: Context): Result<De
       return decideRestoreTrashGroup(ws, command, ctx);
     case 'purgeDue':
       return decidePurgeDue(ws, command, ctx);
+    case 'startMeeting':
+      return decideStartMeeting(ws, command, ctx);
+    case 'setMeetingDiscussed':
+      return decideSetMeetingDiscussed(ws, command, ctx);
     case 'finalizeMeeting':
       return decideFinalizeMeeting(ws, command, ctx);
     case 'applyAbsences':
       return decideApplyAbsences(ws, command, ctx);
     case 'importCalendar':
       return decideImportCalendar(ws, command, ctx);
+    case 'setCalendarWeek':
+      return decideSetCalendarWeek(ws, command, ctx);
     case 'setCalendarDay':
       return decideSetCalendarDay(ws, command, ctx);
     default:

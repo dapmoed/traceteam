@@ -5,13 +5,16 @@
 //! one revision. There are no paths, QR codes, tokens or pairing details in
 //! it; the private notes stay in the work context of the owner.
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 
+#[cfg(desktop)]
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::commands::dto::WorkspaceDto;
+#[cfg(desktop)]
 use crate::db::workspace::read_workspace;
 use crate::sync::manifest::{sha256_hex, ManifestV1};
 
@@ -166,20 +169,272 @@ pub fn scrub(value: &Value) -> Value {
     }
 }
 
-/// The payload of the snapshot: the work set without the trash and without the
-/// private notes of the employees. The private notes stay in the work context
-/// of the owner.
-pub fn read_only_payload(ws: &WorkspaceDto) -> Value {
-    let value = serde_json::to_value(ws).unwrap_or(Value::Null);
-    let mut payload = strip_trash(&value);
-    if let Some(notes) = payload.get_mut("notes").and_then(Value::as_array_mut) {
-        notes.retain(|note| note.get("scope").and_then(Value::as_str) != Some("employee_private"));
+/// The placeholder that replaces the private text outside the owner's notes.
+const HIDDEN: &str = "[скрыто]";
+
+/// Whether the value contains a record of a private note of the owner.
+fn value_has_private_scope(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Object(map)) => {
+            if map.get("scope").and_then(Value::as_str) == Some("employee_private") {
+                return true;
+            }
+            map.values().any(|item| value_has_private_scope(Some(item)))
+        }
+        Some(Value::Array(items)) => items.iter().any(|item| value_has_private_scope(Some(item))),
+        _ => false,
+    }
+}
+
+/// The identifiers of the private notes: from the owner's notes and from the
+/// events of the notes that have already been deleted.
+fn private_note_ids(payload: &Value) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    if let Some(notes) = payload.get("notes").and_then(Value::as_array) {
+        for note in notes {
+            if note.get("scope").and_then(Value::as_str) == Some("employee_private") {
+                if let Some(id) = note.get("id").and_then(Value::as_str) {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    if let Some(events) = payload.get("events").and_then(Value::as_array) {
+        for event in events {
+            if event.get("entityKind").and_then(Value::as_str) != Some("note") {
+                continue;
+            }
+            let mentions_private = value_has_private_scope(event.get("before"))
+                || value_has_private_scope(event.get("after"));
+            if mentions_private {
+                if let Some(id) = event.get("entityId").and_then(Value::as_str) {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Collects the text of the private notes that must not appear outside the
+/// owner's notes: the bodies of the current notes and of the events of the
+/// private notes (including deleted ones).
+fn collect_private_bodies(value: &Value, ids: &HashSet<String>, out: &mut Vec<String>) {
+    fn push(out: &mut Vec<String>, text: &str) {
+        if !text.is_empty() && !out.iter().any(|item| item == text) {
+            out.push(text.to_string());
+        }
+    }
+    fn bodies_of(value: &Value, out: &mut Vec<String>, push: fn(&mut Vec<String>, &str)) {
+        match value {
+            Value::Object(map) => {
+                for (key, item) in map {
+                    if key == "body" || key == "comment" {
+                        if let Some(text) = item.as_str() {
+                            push(out, text);
+                        }
+                    }
+                    bodies_of(item, out, push);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| bodies_of(item, out, push)),
+            _ => {}
+        }
+    }
+    if let Some(notes) = value.get("notes").and_then(Value::as_array) {
+        for note in notes {
+            if note.get("scope").and_then(Value::as_str) == Some("employee_private") {
+                if let Some(body) = note.get("body").and_then(Value::as_str) {
+                    push(out, body);
+                }
+            }
+        }
+    }
+    if let Some(events) = value.get("events").and_then(Value::as_array) {
+        for event in events {
+            if event.get("entityKind").and_then(Value::as_str) != Some("note") {
+                continue;
+            }
+            let id = event.get("entityId").and_then(Value::as_str).unwrap_or("");
+            let known = ids.contains(id)
+                || value_has_private_scope(event.get("before"))
+                || value_has_private_scope(event.get("after"));
+            if !known {
+                continue;
+            }
+            bodies_of(event.get("before").unwrap_or(&Value::Null), out, push);
+            bodies_of(event.get("after").unwrap_or(&Value::Null), out, push);
+            if let Some(comment) = event.get("comment").and_then(Value::as_str) {
+                push(out, comment);
+            }
+        }
+    }
+}
+
+/// Replaces every body/comment of a private note event with the placeholder.
+/// The identifiers, the type and the date of the event stay: the owner's
+/// local history is not lost, only the text is hidden from the copy.
+fn redact_private_event(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for key in ["body", "comment"] {
+                if let Some(entry) = map.get_mut(key) {
+                    if entry.as_str().map(|text| !text.is_empty()).unwrap_or(false) {
+                        *entry = Value::String(HIDDEN.to_string());
+                    }
+                }
+            }
+            for item in map.values_mut() {
+                redact_private_event(item);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact_private_event),
+        _ => {}
+    }
+}
+
+fn hide_private_text(text: &str, bodies: &[String]) -> String {
+    let mut out = text.to_string();
+    for body in bodies {
+        if body.is_empty() {
+            continue;
+        }
+        // A short body is replaced only on an exact match, so ordinary words
+        // of unrelated data are not damaged; a full phrase is replaced inside
+        // a serialized value as well.
+        if out == *body || (body.chars().count() >= 8 && out.contains(body.as_str())) {
+            out = out.replace(body.as_str(), HIDDEN);
+        }
+    }
+    out
+}
+
+/// Cleans the private text inside a value, including strings that hold
+/// serialized JSON (for example the final snapshot of a meeting).
+fn scrub_serialized_strings(value: &Value, bodies: &[String]) -> Value {
+    match value {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                    let cleaned = scrub_serialized_strings(&parsed, bodies);
+                    if cleaned != parsed {
+                        return Value::String(
+                            serde_json::to_string(&cleaned).unwrap_or_else(|_| hide_private_text(text, bodies)),
+                        );
+                    }
+                }
+            }
+            Value::String(hide_private_text(text, bodies))
+        }
+        Value::Array(items) => Value::Array(
+            items.iter().map(|item| scrub_serialized_strings(item, bodies)).collect(),
+        ),
+        Value::Object(map) => {
+            let private_scope = map.get("scope").and_then(Value::as_str) == Some("employee_private");
+            let mut out = Map::new();
+            for (key, item) in map {
+                if private_scope
+                    && key == "body"
+                    && item.as_str().map(|text| !text.is_empty()).unwrap_or(false)
+                {
+                    out.insert(key.clone(), Value::String(HIDDEN.to_string()));
+                } else {
+                    out.insert(key.clone(), scrub_serialized_strings(item, bodies));
+                }
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// The allowed content of the snapshot from a serialized work set: one path
+/// for the first and the following snapshots.
+///
+/// * trash tasks and their records are removed;
+/// * the private notes of the owner stay in `notes` (the paired iPhone of the
+///   owner shows them) and are not cut out by appearance of a row;
+/// * the private text never reaches `events` (including the nested `before`/
+///   `after` records and comments), serialized fields and other records;
+/// * paths, QR codes and tokens are scrubbed.
+///
+/// The source workspace value is not changed.
+pub fn read_only_payload_value(workspace: &Value) -> Value {
+    let mut payload = strip_trash(workspace);
+    let ids = private_note_ids(&payload);
+    let mut bodies = Vec::new();
+    collect_private_bodies(&payload, &ids, &mut bodies);
+
+    // The events of the private notes keep the fact of the change, but the
+    // private text in their bodies and comments is hidden.
+    if let Some(events) = payload.get_mut("events").and_then(Value::as_array_mut) {
+        for event in events {
+            if event.get("entityKind").and_then(Value::as_str) != Some("note") {
+                continue;
+            }
+            let id = event.get("entityId").and_then(Value::as_str).unwrap_or("").to_string();
+            let mentions_private = ids.contains(&id)
+                || value_has_private_scope(event.get("before"))
+                || value_has_private_scope(event.get("after"));
+            if !mentions_private {
+                continue;
+            }
+            if let Some(map) = event.as_object_mut() {
+                if let Some(comment) = map.get_mut("comment") {
+                    if comment.as_str().map(|text| !text.is_empty()).unwrap_or(false) {
+                        *comment = Value::String(HIDDEN.to_string());
+                    }
+                }
+                for key in ["before", "after"] {
+                    if let Some(part) = map.get_mut(key) {
+                        redact_private_event(part);
+                    }
+                }
+            }
+        }
+    }
+
+    // Everything outside the owner's own notes is checked, including the
+    // serialized values of the meetings.
+    if let Value::Object(map) = &payload {
+        let mut out = Map::new();
+        for (key, value) in map {
+            if key == "notes" {
+                continue;
+            }
+            out.insert(key.clone(), scrub_serialized_strings(value, &bodies));
+        }
+        if let Some(notes) = map.get("notes").and_then(Value::as_array) {
+            let cleaned = notes
+                .iter()
+                .map(|note| {
+                    if note.get("scope").and_then(Value::as_str) == Some("employee_private") {
+                        // The owner's current notes stay on the paired phone.
+                        note.clone()
+                    } else {
+                        scrub_serialized_strings(note, &bodies)
+                    }
+                })
+                .collect();
+            out.insert("notes".to_string(), Value::Array(cleaned));
+        }
+        payload = Value::Object(out);
     }
     scrub(&payload)
 }
 
+/// The payload of the snapshot: one shared policy for the first and the
+/// following snapshots (see [`read_only_payload_value`]).
+pub fn read_only_payload(ws: &WorkspaceDto) -> Value {
+    let value = serde_json::to_value(ws).unwrap_or(Value::Null);
+    read_only_payload_value(&value)
+}
+
 /// Builds the snapshot from one consistent read transaction: all the fields
-/// belong to the same revision.
+/// belong to the same revision. The working database exists only on the
+/// desktop; the phone receives the already built snapshot.
+#[cfg(desktop)]
 pub fn build_snapshot(
     conn: &Connection,
     server_id: &str,

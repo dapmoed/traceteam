@@ -483,12 +483,48 @@ pub fn read_workspace(conn: &Connection) -> Result<WorkspaceDto, AppErrorDto> {
     })
 }
 
+/// Brings the working day of the database up to the local day of the main
+/// machine. Called before commands and reads; a change of the day is a new
+/// revision for the clients of C6. Old events are not touched.
+pub fn sync_as_of_day(conn: &Connection, today: &str) -> Result<bool, AppErrorDto> {
+    if !crate::util::is_date_only(today) {
+        return Err(AppErrorDto {
+            code: "INVALID_DAY".into(),
+            message: format!("Некорректная рабочая дата: {today}"),
+            field: None,
+            retryable: false,
+        });
+    }
+    let changed = conn
+        .execute(
+            "UPDATE meta SET as_of_day = ?1, rev = rev + 1 WHERE id = 1 AND as_of_day <> ?1",
+            params![today],
+        )
+        .map_err(|e| AppErrorDto {
+            code: "DB_ERROR".into(),
+            message: format!("Не удалось обновить рабочий день: {e}"),
+            field: None,
+            retryable: false,
+        })?;
+    Ok(changed > 0)
+}
+
 pub fn meta_rev(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("SELECT rev FROM meta WHERE id = 1", [], |r| r.get(0))
 }
 
 pub fn generation_id(conn: &Connection) -> rusqlite::Result<String> {
     conn.query_row("SELECT generation_id FROM meta WHERE id = 1", [], |r| r.get(0))
+}
+
+/// The version of the work set without reading its data: the data set, the
+/// generation, the revision and the working day (review #51).
+pub fn meta_version(conn: &Connection) -> rusqlite::Result<(String, String, i64, String)> {
+    conn.query_row(
+        "SELECT dataset_id, generation_id, rev, as_of_day FROM meta WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
 }
 
 #[allow(dead_code)]

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { applyTheme, resolveTheme, type ThemeChoice } from '../../app/theme';
-import { loadPreferences, savePreferences } from '../../platform/preferences';
+import { resolveTheme, type ThemeChoice } from '../../app/theme';
+import { applyPreferences, loadPreferences, savePreferences } from '../../platform/preferences';
+import { usePreferences } from '../../platform/usePreferences';
 import { Offline } from './Offline';
 
 export type SectionId = 'planner' | 'register' | 'daily' | 'team' | 'analytics' | 'settings';
@@ -13,32 +14,32 @@ export const NAV_ITEMS: Array<{ id: SectionId; label: string }> = [
   { id: 'analytics', label: 'Аналитика' },
 ];
 
-interface Prefs {
-  theme: ThemeChoice;
+interface ShellWindowState {
   section: SectionId;
 }
 
-const STORAGE_KEY = 'traceteam.prefs';
+const SECTION_KEY = 'traceteam.shell.prefs';
+const LEGACY_SHELL_KEY = 'traceteam.prefs';
+const SECTIONS: readonly SectionId[] = ['planner', 'register', 'daily', 'team', 'analytics', 'settings'];
 
-function loadPrefs(): Prefs {
-  // The theme of the device comes from the settings, the section is a state of
-  // the window and stays in its own key.
-  const theme = loadPreferences().general.theme;
+function readSection(key: string): SectionId | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Prefs>;
-      if (parsed.theme === 'system' || parsed.theme === 'light' || parsed.theme === 'dark') {
-        return {
-          theme: parsed.theme,
-          section: parsed.section ?? 'planner',
-        };
-      }
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ShellWindowState>;
+    if (typeof parsed.section === 'string' && (SECTIONS as readonly string[]).includes(parsed.section)) {
+      return parsed.section as SectionId;
     }
   } catch {
-    /* ignore corrupted local preferences */
+    /* ignore corrupted window state */
   }
-  return { theme, section: 'planner' };
+  return null;
+}
+
+function loadSection(): SectionId {
+  // The theme comes from the unified device settings; only the section is a
+  // window state. The section of the older shell key is migrated once.
+  return readSection(SECTION_KEY) ?? readSection(LEGACY_SHELL_KEY) ?? 'planner';
 }
 
 export interface ShellContentProps {
@@ -47,19 +48,18 @@ export interface ShellContentProps {
 }
 
 export function Shell({ renderSection }: { renderSection?: (props: ShellContentProps) => ReactNode }) {
-  const [initial] = useState(loadPrefs);
-  const [section, setSection] = useState<SectionId>(initial.section);
-  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(initial.theme);
+  const prefs = usePreferences();
+  const [section, setSection] = useState<SectionId>(loadSection);
   const [darkOS, setDarkOS] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  const resolved = resolveTheme(themeChoice, darkOS);
+  const resolved = resolveTheme(prefs.general.theme, darkOS);
 
   useEffect(() => {
-    applyTheme(resolved);
-  }, [resolved]);
+    applyPreferences(prefs, resolved);
+  }, [prefs, resolved]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -71,23 +71,14 @@ export function Shell({ renderSection }: { renderSection?: (props: ShellContentP
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ theme: themeChoice, section }));
+      localStorage.setItem(SECTION_KEY, JSON.stringify({ section }));
     } catch {
-      /* preferences are optional */
+      /* window state is optional */
     }
-  }, [themeChoice, section]);
-
-  // The theme of the device can be changed in the settings: the shell follows
-  // the change without a restart.
-  useEffect(() => {
-    const reload = () => setThemeChoice(loadPreferences().general.theme);
-    window.addEventListener('traceteam.preferences', reload);
-    return () => window.removeEventListener('traceteam.preferences', reload);
-  }, []);
+  }, [section]);
 
   const cycleTheme = () => {
     const next: ThemeChoice = resolved === 'dark' ? 'light' : 'dark';
-    setThemeChoice(next);
     void savePreferences({ general: { ...loadPreferences().general, theme: next } });
   };
 

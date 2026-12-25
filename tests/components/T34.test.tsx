@@ -18,6 +18,7 @@ import {
   type BackupCopy,
 } from '../../src/application/maintenance';
 import { Backup } from '../../src/features/settings/Backup';
+import { err, ok } from '../../src/application/contracts';
 import { defaultPreferences } from '../../src/platform/preferences';
 import type { MaintenancePort } from '../../src/platform/maintenance';
 
@@ -173,5 +174,74 @@ describe('T34 the screen of the copies', () => {
     );
     await waitFor(() => expect(screen.getByTestId('backup-encryption')).toBeInTheDocument());
     expect(screen.getByTestId('backup-encryption').textContent).toContain('не зашифрованы');
+  });
+
+  it('T34 review restore runs the maintenance hooks around the restore', async () => {
+    const copies = [copy(dailyCopyName(TODAY))];
+    const events: string[] = [];
+    const base = portWith(copies);
+    const port: MaintenancePort = {
+      ...base,
+      async restore(folder, source) {
+        events.push('restore');
+        return base.restore(folder, source);
+      },
+    };
+    render(
+      <Backup
+        prefs={defaultPreferences()}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+        onRestoreBegin={async () => {
+          events.push('begin');
+          return ok(undefined);
+        }}
+        onRestoreEnd={async () => {
+          events.push('end');
+          return ok(undefined);
+        }}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId(`backup-restore-${dailyCopyName(TODAY)}`));
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    fireEvent.click(screen.getByTestId('backup-restore-confirm'));
+    await waitFor(() => expect(screen.getByTestId('backup-notice')).toHaveTextContent('восстановлена'));
+    expect(events).toEqual(['begin', 'restore', 'end']);
+    expect(screen.queryByTestId('backup-confirm')).not.toBeInTheDocument();
+  });
+
+  it('T34 review unsaved changes block the restore and the reason is shown', async () => {
+    const copies = [copy(dailyCopyName(TODAY))];
+    let restoreCalled = 0;
+    const base = portWith(copies);
+    const port: MaintenancePort = {
+      ...base,
+      async restore(folder, source) {
+        restoreCalled += 1;
+        return base.restore(folder, source);
+      },
+    };
+    render(
+      <Backup
+        prefs={defaultPreferences()}
+        onChanged={() => {}}
+        today={TODAY}
+        port={port}
+        onRestoreBegin={async () => err({ code: 'DISK_FULL', message: 'Черновик не сохранён: нет места на диске', retryable: true })}
+        onRestoreEnd={async () => ok(undefined)}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('backup-list')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId(`backup-restore-${dailyCopyName(TODAY)}`));
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    fireEvent.click(screen.getByTestId('backup-restore-confirm'));
+    await waitFor(() => {
+      expect(screen.getByTestId('backup-error')).toHaveTextContent('Черновик не сохранён');
+    });
+    expect(restoreCalled).toBe(0);
+    // The confirmation stays open so the restore can be retried after the draft is saved.
+    expect(screen.getByTestId('backup-confirm')).toBeInTheDocument();
   });
 });

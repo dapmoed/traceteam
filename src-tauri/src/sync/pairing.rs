@@ -236,8 +236,20 @@ impl SnapshotData {
             generation_id,
             rev,
             as_of_day,
-            payload: strip_trash(value),
+            payload: crate::sync::snapshot::read_only_payload_value(value),
         })
+    }
+
+    /// Wraps a snapshot built by the shared snapshot path, so the first
+    /// snapshot and the following ones have one allowed content.
+    pub fn from_snapshot(snapshot: SnapshotV1) -> Self {
+        Self {
+            dataset_id: snapshot.dataset_id,
+            generation_id: snapshot.generation_id,
+            rev: snapshot.rev,
+            as_of_day: snapshot.as_of_day,
+            payload: snapshot.payload,
+        }
     }
 }
 
@@ -271,19 +283,54 @@ struct DeviceRecord {
     name: Option<String>,
 }
 
-/// The source of the fresh data of the database. It returns the snapshot of
-/// the format of T35, so the service and the phone speak the same protocol.
-pub type SnapshotSource = dyn Fn() -> Result<SnapshotV1, SyncError> + Send + Sync;
+/// The version of the work set that the snapshot represents (review #46, #51):
+/// the generation, the revision and the working day of the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotVersion {
+    pub dataset_id: String,
+    pub generation_id: String,
+    pub rev: i64,
+    pub as_of_day: String,
+}
+
+impl SnapshotVersion {
+    pub fn of(snapshot: &SnapshotV1) -> Self {
+        SnapshotVersion {
+            dataset_id: snapshot.dataset_id.clone(),
+            generation_id: snapshot.generation_id.clone(),
+            rev: snapshot.rev,
+            as_of_day: snapshot.as_of_day.clone(),
+        }
+    }
+}
+
+/// The source of the fresh data of the database. The version is read without
+/// building the snapshot, so an unchanged source is not rebuilt on every
+/// request of the manifest (review #51).
+pub trait SnapshotProvider: Send + Sync {
+    fn version(&self) -> Result<SnapshotVersion, SyncError>;
+    fn load(&self) -> Result<SnapshotV1, SyncError>;
+}
 
 struct Inner {
     pairing: Option<PairingSession>,
     devices: Vec<DeviceRecord>,
     log: Vec<String>,
     snapshot: SnapshotData,
-    snapshot_bytes: Vec<u8>,
+    /// The immutable bytes of the published version. Manifest requests never
+    /// copy them (review #46, #51).
+    snapshot_bytes: Arc<Vec<u8>>,
+    snapshot_sha256: String,
+    snapshot_version: SnapshotVersion,
+    /// The moment of the last publication of the snapshot, in seconds.
+    snapshot_at: u64,
+    /// The moment of the last confirmed exchange with a paired device, in
+    /// seconds. It is not advanced by a rebuild or by the absence of a phone
+    /// (review #44).
+    last_success_at: Option<u64>,
     created_at: String,
     endpoint: Option<(String, u16)>,
-    source: Option<Arc<SnapshotSource>>,
+    source: Option<Arc<dyn SnapshotProvider>>,
     /// The file of the paired devices in the storage of the application.
     devices_path: Option<PathBuf>,
 }
@@ -293,6 +340,8 @@ pub struct SyncState {
     identity: ServerIdentity,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
     inner: Mutex<Inner>,
+    /// Serializes the rebuilds so two requests of one version do one build.
+    refresh_lock: Mutex<()>,
 }
 
 impl SyncState {
@@ -302,7 +351,25 @@ impl SyncState {
         clock: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
     ) -> Result<Self, SyncError> {
         let server_id = server_id.unwrap_or_else(|| format!("srv-{}", uuid::Uuid::new_v4()));
-        let identity = ServerIdentity::generate()?;
+        let identity = ServerIdentity::generate_with_server_id(&server_id)?;
+        Self::with_identity(snapshot, identity, clock)
+    }
+
+    /// Builds the state from the stored identity (review #41): the server id
+    /// and the certificate stay the same after a restart and the address
+    /// change, so the paired phone keeps its trust.
+    pub fn with_identity(
+        snapshot: SnapshotData,
+        identity: ServerIdentity,
+        clock: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
+    ) -> Result<Self, SyncError> {
+        if identity.server_id.trim().is_empty() {
+            return Err(SyncError::new(
+                "TLS_IDENTITY",
+                "В идентичности нет идентификатора сервера",
+            ));
+        }
+        let server_id = identity.server_id.clone();
         let clock = clock.unwrap_or_else(|| {
             Box::new(|| {
                 std::time::SystemTime::now()
@@ -323,8 +390,12 @@ impl SyncState {
             as_of_day: snapshot.as_of_day.clone(),
             payload: snapshot.payload.clone(),
         };
-        let snapshot_bytes = serde_json::to_vec(&envelope)
-            .map_err(|e| SyncError::new("SNAPSHOT_ENCODE", e.to_string()))?;
+        let snapshot_bytes = Arc::new(
+            serde_json::to_vec(&envelope)
+                .map_err(|e| SyncError::new("SNAPSHOT_ENCODE", e.to_string()))?,
+        );
+        let snapshot_sha256 = sha256_hex(&snapshot_bytes);
+        let snapshot_version = SnapshotVersion::of(&envelope);
         Ok(SyncState {
             server_id,
             identity,
@@ -335,11 +406,16 @@ impl SyncState {
                 log: Vec::new(),
                 snapshot,
                 snapshot_bytes,
+                snapshot_sha256,
+                snapshot_version,
+                snapshot_at: now,
+                last_success_at: None,
                 created_at,
                 endpoint: None,
                 source: None,
                 devices_path: None,
             }),
+            refresh_lock: Mutex::new(()),
         })
     }
 
@@ -371,14 +447,17 @@ impl SyncState {
         self.inner.lock().unwrap().snapshot.rev
     }
 
-    /// Replaces the snapshot with a fresh one. The manifest and the payload
-    /// always belong to one revision: the bytes are rebuilt together with the
-    /// identifiers of the new revision.
+    /// Replaces the published snapshot with a fresh one. The bytes, the
+    /// checksum, the version and the manifest are published together under one
+    /// lock, so the client never receives parts of two versions.
     pub fn update_snapshot(&self, envelope: SnapshotV1) {
         let bytes = match serde_json::to_vec(&envelope) {
             Ok(bytes) => bytes,
             Err(_) => return,
         };
+        let sha = sha256_hex(&bytes);
+        let version = SnapshotVersion::of(&envelope);
+        let snapshot_at = self.now();
         let data = SnapshotData {
             dataset_id: envelope.dataset_id.clone(),
             generation_id: envelope.generation_id.clone(),
@@ -388,15 +467,43 @@ impl SyncState {
         };
         let mut inner = self.inner.lock().unwrap();
         inner.snapshot = data;
-        inner.snapshot_bytes = bytes;
+        inner.snapshot_bytes = Arc::new(bytes);
+        inner.snapshot_sha256 = sha;
+        inner.snapshot_version = version;
+        inner.snapshot_at = snapshot_at;
         inner.created_at = envelope.created_at.clone();
+    }
+
+    /// The version of the published snapshot.
+    pub fn snapshot_version(&self) -> SnapshotVersion {
+        self.inner.lock().unwrap().snapshot_version.clone()
+    }
+
+    /// The moment of the last publication of the snapshot, in seconds.
+    pub fn snapshot_at(&self) -> u64 {
+        self.inner.lock().unwrap().snapshot_at
+    }
+
+    /// The moment of the last confirmed exchange with a paired device.
+    pub fn last_success_at(&self) -> Option<u64> {
+        self.inner.lock().unwrap().last_success_at
+    }
+
+    /// Remembers a confirmed exchange: the paired device passed the check and
+    /// received the manifest or the snapshot of the current version.
+    pub fn mark_exchange(&self) {
+        let now = self.now();
+        self.inner.lock().unwrap().last_success_at = Some(now);
     }
 
     fn now(&self) -> u64 {
         (self.clock)()
     }
 
-    fn push_log(&self, line: String) {
+    /// Writes a diagnostic line. Callers pass only fixed event codes and
+    /// non-secret identifiers: the pairing secret, the token and the private
+    /// key are never logged.
+    pub(crate) fn push_log(&self, line: String) {
         self.inner.lock().unwrap().log.push(line);
     }
 
@@ -453,46 +560,59 @@ impl SyncState {
     /// One-time pairing exchange. Refuses wrong secret, reused code and expired secret.
     pub fn pair_request(&self, secret: &str, device_name: Option<&str>) -> Result<PairResponse, SyncError> {
         let now = self.now();
-        let mut inner = self.inner.lock().unwrap();
-        let outcome = match inner.pairing.as_mut() {
-            None => Err(SyncError::new("PAIR_INVALID", "Код сопряжения не создан")),
-            Some(session) if session.secret != secret => {
-                Err(SyncError::new("PAIR_INVALID", "Неверный код сопряжения"))
-            }
-            Some(session) if session.used => {
-                Err(SyncError::new("PAIR_USED", "Код сопряжения уже использован"))
-            }
-            Some(session) if now > session.expires_at => {
-                Err(SyncError::new("PAIR_EXPIRED", "Срок действия кода истёк"))
-            }
-            Some(session) => {
-                session.used = true;
-                Ok(())
-            }
-        };
-        if let Err(e) = outcome {
-            let reason = match e.code.as_str() {
-                "PAIR_USED" => "used",
-                "PAIR_EXPIRED" => "expired",
-                _ => "invalid",
-            };
-            inner.log.push(format!("pairing_failed reason={reason}"));
-            return Err(e);
-        }
         let device_id = uuid::Uuid::new_v4().to_string();
         let token = random_token();
         let token_hash = sha256_hex(token.as_bytes());
         let paired_at = iso_from_epoch(now);
-        inner.devices.push(DeviceRecord {
-            device_id: device_id.clone(),
-            token_hash,
-            paired_at: paired_at.clone(),
-            revoked: false,
-            name: device_name.map(|s| s.to_string()),
-        });
-        inner.log.push(format!("device_paired device_id={device_id}"));
-        drop(inner);
-        self.persist_devices();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let failure = match inner.pairing.as_ref() {
+                None => Some(SyncError::new("PAIR_INVALID", "Код сопряжения не создан")),
+                Some(session) if session.secret != secret => {
+                    Some(SyncError::new("PAIR_INVALID", "Неверный код сопряжения"))
+                }
+                Some(session) if session.used => {
+                    Some(SyncError::new("PAIR_USED", "Код сопряжения уже использован"))
+                }
+                Some(session) if now > session.expires_at => {
+                    Some(SyncError::new("PAIR_EXPIRED", "Срок действия кода истёк"))
+                }
+                Some(_) => None,
+            };
+            if let Some(e) = failure {
+                let reason = match e.code.as_str() {
+                    "PAIR_USED" => "used",
+                    "PAIR_EXPIRED" => "expired",
+                    _ => "invalid",
+                };
+                inner.log.push(format!("pairing_failed reason={reason}"));
+                return Err(e);
+            }
+            // The code is taken optimistically so a concurrent request cannot
+            // use the same one; it is released if the storage write fails.
+            if let Some(session) = inner.pairing.as_mut() {
+                session.used = true;
+            }
+            inner.devices.push(DeviceRecord {
+                device_id: device_id.clone(),
+                token_hash,
+                paired_at: paired_at.clone(),
+                revoked: false,
+                name: device_name.map(|s| s.to_string()),
+            });
+        }
+        if let Err(error) = self.persist_devices() {
+            let mut inner = self.inner.lock().unwrap();
+            inner.devices.retain(|device| device.device_id != device_id);
+            if let Some(session) = inner.pairing.as_mut() {
+                if session.secret == secret {
+                    session.used = false;
+                }
+            }
+            inner.log.push(format!("pairing_failed reason=storage code={}", error.code));
+            return Err(error);
+        }
+        self.push_log(format!("device_paired device_id={device_id}"));
         Ok(PairResponse {
             device_id,
             token,
@@ -519,21 +639,31 @@ impl SyncState {
         }
     }
 
-    pub fn revoke_device(&self, device_id: &str) -> bool {
+    /// Revokes the device in memory and confirms the result only after the
+    /// device list is written to the storage (review #45). The in-memory ban
+    /// stays active when the write fails, so the device is refused right away;
+    /// the error is returned instead of a false confirmation, and a repeated
+    /// call writes the list again once the storage is available.
+    pub fn revoke_device_checked(&self, device_id: &str) -> Result<bool, SyncError> {
         let mut inner = self.inner.lock().unwrap();
-        let mut changed = false;
-        if let Some(device) = inner.devices.iter_mut().find(|d| d.device_id == device_id) {
-            device.revoked = true;
-            changed = true;
-        }
-        if changed {
+        let Some(device) = inner.devices.iter_mut().find(|d| d.device_id == device_id) else {
+            return Ok(false);
+        };
+        let was_revoked = device.revoked;
+        device.revoked = true;
+        if !was_revoked {
             inner.log.push(format!("device_revoked device_id={device_id}"));
         }
         drop(inner);
-        if changed {
-            self.persist_devices();
+        if let Err(error) = self.persist_devices() {
+            self.push_log(format!("device_revoke_failed code={}", error.code));
+            return Err(error);
         }
-        changed
+        Ok(true)
+    }
+
+    pub fn revoke_device(&self, device_id: &str) -> bool {
+        self.revoke_device_checked(device_id).unwrap_or(false)
     }
 
     pub fn devices(&self) -> Vec<DeviceSummary> {
@@ -549,25 +679,72 @@ impl SyncState {
             .collect()
     }
 
+    fn manifest_of_inner(&self, inner: &Inner) -> ManifestV1 {
+        ManifestV1 {
+            schema_version: PROTOCOL_VERSION,
+            server_id: self.server_id.clone(),
+            dataset_id: inner.snapshot_version.dataset_id.clone(),
+            generation_id: inner.snapshot_version.generation_id.clone(),
+            rev: inner.snapshot_version.rev,
+            created_at: inner.created_at.clone(),
+            size: inner.snapshot_bytes.len() as u64,
+            sha256: inner.snapshot_sha256.clone(),
+        }
+    }
+
+    /// The manifest of the published version without copying the snapshot
+    /// bytes (review #51).
     pub fn manifest(&self) -> ManifestV1 {
-        self.manifest_with_bytes().0
+        let inner = self.inner.lock().unwrap();
+        self.manifest_of_inner(&inner)
     }
 
     /// The manifest and the payload of one revision: they are read under one
     /// lock, so the client never receives parts of two revisions.
     pub fn manifest_with_bytes(&self) -> (ManifestV1, Vec<u8>) {
         let inner = self.inner.lock().unwrap();
-        let manifest = ManifestV1 {
-            schema_version: PROTOCOL_VERSION,
-            server_id: self.server_id.clone(),
-            dataset_id: inner.snapshot.dataset_id.clone(),
-            generation_id: inner.snapshot.generation_id.clone(),
-            rev: inner.snapshot.rev,
-            created_at: inner.created_at.clone(),
-            size: inner.snapshot_bytes.len() as u64,
-            sha256: sha256_hex(&inner.snapshot_bytes),
-        };
-        (manifest, inner.snapshot_bytes.clone())
+        (
+            self.manifest_of_inner(&inner),
+            (*inner.snapshot_bytes).clone(),
+        )
+    }
+
+    /// The manifest and the immutable bytes of the published version for the
+    /// requested revision/generation/day. When the requested version is no
+    /// longer published, the client receives an explicit error instead of the
+    /// bytes of another version.
+    pub fn snapshot_pair(
+        &self,
+        requested_rev: Option<i64>,
+        requested_generation: Option<&str>,
+        requested_day: Option<&str>,
+    ) -> Result<(ManifestV1, Arc<Vec<u8>>), SyncError> {
+        let inner = self.inner.lock().unwrap();
+        if let Some(rev) = requested_rev {
+            if rev != inner.snapshot_version.rev {
+                return Err(SyncError::new("STALE_REVISION", "Ревизия снимка изменилась"));
+            }
+        }
+        if let Some(generation) = requested_generation {
+            if generation != inner.snapshot_version.generation_id {
+                return Err(SyncError::new(
+                    "SNAPSHOT_VERSION_CHANGED",
+                    "Поколение данных изменилось, запросите новый манифест",
+                ));
+            }
+        }
+        if let Some(day) = requested_day {
+            if day != inner.snapshot_version.as_of_day {
+                return Err(SyncError::new(
+                    "SNAPSHOT_VERSION_CHANGED",
+                    "Рабочий день снимка изменился, запросите новый манифест",
+                ));
+            }
+        }
+        Ok((
+            self.manifest_of_inner(&inner),
+            Arc::clone(&inner.snapshot_bytes),
+        ))
     }
 
     /// The file of the paired devices. The devices survive a restart of the
@@ -589,11 +766,13 @@ impl SyncState {
         inner.devices_path = Some(path);
     }
 
-    /// Writes the paired devices into the storage of the application.
-    fn persist_devices(&self) {
+    /// Writes the paired devices into the storage of the application. The
+    /// error is returned to the caller: a failed write must not look like a
+    /// successful revocation or pairing.
+    fn persist_devices(&self) -> Result<(), SyncError> {
         let (path, devices) = {
             let inner = self.inner.lock().unwrap();
-            let Some(path) = inner.devices_path.clone() else { return };
+            let Some(path) = inner.devices_path.clone() else { return Ok(()) };
             let devices: Vec<crate::sync::devices::StoredDevice> = inner
                 .devices
                 .iter()
@@ -607,38 +786,64 @@ impl SyncState {
                 .collect();
             (path, devices)
         };
-        let _ = crate::sync::devices::save_devices(Some(&path), &devices);
+        crate::sync::devices::save_devices(Some(&path), &devices)
     }
 
-    /// The source of the fresh data of the database. The service reads it
-    /// before every manifest, so the manifest always shows the current
-    /// revision.
-    pub fn set_snapshot_source(&self, source: Arc<SnapshotSource>) {
+    /// The source of the fresh data of the database. The version is read
+    /// before every manifest; the snapshot is built only when the version
+    /// changed (review #51).
+    pub fn set_snapshot_source(&self, source: Arc<dyn SnapshotProvider>) {
         let mut inner = self.inner.lock().unwrap();
         inner.source = Some(source);
     }
 
-    /// Reads the fresh data of the database. The failure of the read does not
-    /// break the service: the last snapshot stays in place and the code of the
-    /// failure is written to the log.
-    pub fn refresh_snapshot(&self) {
+    /// Reads the version of the source and rebuilds the immutable snapshot
+    /// only when the version changed. Returns `Ok(true)` when the snapshot was
+    /// rebuilt. A read failure is logged and returned to the caller; the last
+    /// published version stays in place and the exchange time is not advanced
+    /// (review #44).
+    pub fn refresh_snapshot(&self) -> Result<bool, SyncError> {
         // The source is taken out of the lock: the read of the database does
         // not block the log and the other requests.
         let source = {
             let inner = self.inner.lock().unwrap();
             match inner.source.clone() {
                 Some(source) => source,
-                None => return,
+                None => return Ok(false),
             }
         };
-        match source() {
-            Ok(snapshot) => self.update_snapshot(snapshot),
-            Err(error) => self.push_log(format!("snapshot_refresh_failed code={}", error.code)),
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .map_err(|_| SyncError::new("SYNC_LOCKED", "Синхронизация недоступна"))?;
+        let version = match source.version() {
+            Ok(version) => version,
+            Err(error) => {
+                self.push_log(format!("snapshot_refresh_failed code={}", error.code));
+                return Err(error);
+            }
+        };
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.snapshot_version == version {
+                // The same generation, revision and working day: the
+                // published bytes and created_at stay immutable.
+                return Ok(false);
+            }
         }
+        let snapshot = match source.load() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.push_log(format!("snapshot_refresh_failed code={}", error.code));
+                return Err(error);
+            }
+        };
+        self.update_snapshot(snapshot);
+        Ok(true)
     }
 
     pub fn snapshot_bytes(&self) -> Vec<u8> {
-        self.inner.lock().unwrap().snapshot_bytes.clone()
+        (*self.inner.lock().unwrap().snapshot_bytes).clone()
     }
 
     /// Starts the LAN HTTPS server on the given bind address (e.g. "127.0.0.1:0").
@@ -712,6 +917,28 @@ struct HttpRequest {
     body: Vec<u8>,
 }
 
+/// The body of the answer. The snapshot is shared without copying its bytes.
+enum ResponseBody {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl ResponseBody {
+    fn len(&self) -> usize {
+        match self {
+            ResponseBody::Owned(bytes) => bytes.len(),
+            ResponseBody::Shared(bytes) => bytes.len(),
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            ResponseBody::Owned(bytes) => bytes.as_slice(),
+            ResponseBody::Shared(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
 fn handle_connection(tcp: TcpStream, config: Arc<rustls::ServerConfig>, state: Arc<SyncState>) {
     let conn = match ServerConnection::new(config) {
         Ok(c) => c,
@@ -740,7 +967,7 @@ fn handle_connection(tcp: TcpStream, config: Arc<rustls::ServerConfig>, state: A
         body.len()
     );
     let _ = tls.write_all(header.as_bytes());
-    let _ = tls.write_all(&body);
+    let _ = tls.write_all(body.as_slice());
     let _ = tls.flush();
     tls.conn.send_close_notify();
     let _ = tls.flush();
@@ -750,7 +977,7 @@ fn status_for(code: &str) -> u16 {
     match code {
         "PAIR_INVALID" | "PAIR_USED" | "PAIR_EXPIRED" | "UNAUTHENTICATED" | "DEVICE_REVOKED" => 401,
         "INVALID_REQUEST" => 400,
-        "STALE_REVISION" => 409,
+        "STALE_REVISION" | "SNAPSHOT_VERSION_CHANGED" => 409,
         _ => 500,
     }
 }
@@ -759,7 +986,15 @@ fn error_body(error: &SyncError) -> Vec<u8> {
     serde_json::to_vec(error).unwrap_or_else(|_| "{\"code\":\"INTERNAL\",\"message\":\"Ошибка\",\"retryable\":false}".as_bytes().to_vec())
 }
 
-fn route(state: &SyncState, request: &HttpRequest) -> (u16, Vec<u8>) {
+fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    query.and_then(|q| {
+        q.split('&')
+            .find_map(|pair| pair.strip_prefix(name).and_then(|rest| rest.strip_prefix('=')))
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn route(state: &SyncState, request: &HttpRequest) -> (u16, ResponseBody) {
     let (path, query) = match request.path.split_once('?') {
         Some((p, q)) => (p, Some(q)),
         None => (request.path.as_str(), None),
@@ -771,7 +1006,7 @@ fn route(state: &SyncState, request: &HttpRequest) -> (u16, Vec<u8>) {
                 Err(_) => {
                     let err = SyncError::new("INVALID_REQUEST", "Некорректный запрос сопряжения");
                     state.push_log("http route=/v1/pair status=400".to_string());
-                    return (400, error_body(&err));
+                    return (400, ResponseBody::Owned(error_body(&err)));
                 }
             };
             let secret = parsed.get("secret").and_then(Value::as_str).unwrap_or("");
@@ -779,45 +1014,52 @@ fn route(state: &SyncState, request: &HttpRequest) -> (u16, Vec<u8>) {
             match state.pair_request(secret, device_name) {
                 Ok(resp) => {
                     state.push_log(format!("http route=/v1/pair status=200 device_id={}", resp.device_id));
-                    (200, serde_json::to_vec(&resp).unwrap_or_default())
+                    (200, ResponseBody::Owned(serde_json::to_vec(&resp).unwrap_or_default()))
                 }
                 Err(err) => {
                     let status = status_for(&err.code);
                     state.push_log(format!("http route=/v1/pair status={status}"));
-                    (status, error_body(&err))
+                    (status, ResponseBody::Owned(error_body(&err)))
                 }
             }
         }
         ("GET", "/v1/manifest") => with_auth(state, request, "/v1/manifest", |device_id| {
-            // The manifest always shows the current revision of the database.
-            state.refresh_snapshot();
-            let (manifest, _) = state.manifest_with_bytes();
+            // The manifest always shows the current published version. A new
+            // snapshot is built only when the version of the source changed.
+            if let Err(err) = state.refresh_snapshot() {
+                let status = status_for(&err.code);
+                state.push_log(format!("http route=/v1/manifest status={status}"));
+                return (status, ResponseBody::Owned(error_body(&err)));
+            }
+            let manifest = state.manifest();
+            state.mark_exchange();
             state.push_log(format!("http route=/v1/manifest status=200 device_id={device_id}"));
-            (200, serde_json::to_vec(&manifest).unwrap_or_default())
+            (
+                200,
+                ResponseBody::Owned(serde_json::to_vec(&manifest).unwrap_or_default()),
+            )
         }),
         ("GET", "/v1/snapshot") => with_auth(state, request, "/v1/snapshot", |device_id| {
-            let requested_rev = query.and_then(|q| {
-                q.split('&')
-                    .find_map(|pair| pair.strip_prefix("rev="))
-                    .and_then(|v| v.parse::<i64>().ok())
-            });
-            let (current, body) = state.manifest_with_bytes();
-            if let Some(rev) = requested_rev {
-                if rev != current.rev {
-                    // The revision changed between the manifest and the
-                    // snapshot: the client repeats the request.
-                    let err = SyncError::new("STALE_REVISION", "Ревизия снимка изменилась");
-                    state.push_log(format!("http route=/v1/snapshot status=409 device_id={device_id}"));
-                    return (409, error_body(&err));
+            let requested_rev = query_param(query, "rev").and_then(|v| v.parse::<i64>().ok());
+            let requested_generation = query_param(query, "generation");
+            let requested_day = query_param(query, "day");
+            match state.snapshot_pair(requested_rev, requested_generation, requested_day) {
+                Ok((_manifest, body)) => {
+                    state.mark_exchange();
+                    state.push_log(format!("http route=/v1/snapshot status=200 device_id={device_id}"));
+                    (200, ResponseBody::Shared(body))
+                }
+                Err(err) => {
+                    let status = status_for(&err.code);
+                    state.push_log(format!("http route=/v1/snapshot status={status} device_id={device_id}"));
+                    (status, ResponseBody::Owned(error_body(&err)))
                 }
             }
-            state.push_log(format!("http route=/v1/snapshot status=200 device_id={device_id}"));
-            (200, body)
         }),
         _ => {
             let err = SyncError::new("NOT_FOUND", "Маршрут не найден");
             state.push_log(format!("http route={} status=404", request.path));
-            (404, error_body(&err))
+            (404, ResponseBody::Owned(error_body(&err)))
         }
     }
 }
@@ -826,8 +1068,8 @@ fn with_auth(
     state: &SyncState,
     request: &HttpRequest,
     route_name: &str,
-    handler: impl FnOnce(&str) -> (u16, Vec<u8>),
-) -> (u16, Vec<u8>) {
+    handler: impl FnOnce(&str) -> (u16, ResponseBody),
+) -> (u16, ResponseBody) {
     let token = request
         .headers
         .iter()
@@ -841,13 +1083,13 @@ fn with_auth(
             Err(err) => {
                 let status = status_for(&err.code);
                 state.push_log(format!("http route={route_name} status={status}"));
-                (status, error_body(&err))
+                (status, ResponseBody::Owned(error_body(&err)))
             }
         },
         None => {
             let err = SyncError::new("UNAUTHENTICATED", "Требуется сопряжённое устройство");
             state.push_log(format!("http route={route_name} status=401"));
-            (401, error_body(&err))
+            (401, ResponseBody::Owned(error_body(&err)))
         }
     }
 }
@@ -992,7 +1234,23 @@ pub fn fetch_manifest(payload: &PairingPayload, token: Option<&str>) -> Result<M
 }
 
 pub fn fetch_snapshot_bytes(payload: &PairingPayload, token: Option<&str>, rev: i64) -> Result<Vec<u8>, SyncError> {
-    let path = format!("/v1/snapshot?rev={rev}");
+    fetch_snapshot_version(payload, token, rev, None, None)
+}
+
+fn fetch_snapshot_version(
+    payload: &PairingPayload,
+    token: Option<&str>,
+    rev: i64,
+    generation: Option<&str>,
+    day: Option<&str>,
+) -> Result<Vec<u8>, SyncError> {
+    let mut path = format!("/v1/snapshot?rev={rev}");
+    if let Some(generation) = generation {
+        path.push_str(&format!("&generation={generation}"));
+    }
+    if let Some(day) = day {
+        path.push_str(&format!("&day={day}"));
+    }
     let resp = http_request(payload, "GET", &path, token, None)?;
     if resp.status != 200 {
         return Err(error_from_response(resp));
@@ -1008,6 +1266,41 @@ pub struct PairedDevice {
 }
 
 impl PairedDevice {
+    /// Restores the paired device from the stored session of the phone: the
+    /// one-time secret is not kept, only the token, the pinned identity and
+    /// the address of the computer (review #06).
+    pub fn from_stored(summary: DeviceSummary, payload: PairingPayload, token: String) -> PairedDevice {
+        PairedDevice {
+            summary,
+            payload: PairingPayload {
+                secret: String::new(),
+                ..payload
+            },
+            token,
+        }
+    }
+
+    /// The token of the paired device for the OS secret storage. It is never
+    /// returned to the interface.
+    pub fn session_token(&self) -> &str {
+        &self.token
+    }
+
+    /// Uses a new transport address with the same stored token and pin when
+    /// the computer changes its address in the local network. The trusted
+    /// identity and the device token stay the same.
+    pub fn at_address(&self, host: String, port: u16) -> PairedDevice {
+        PairedDevice {
+            summary: self.summary.clone(),
+            payload: PairingPayload {
+                host,
+                port,
+                ..self.payload.clone()
+            },
+            token: self.token.clone(),
+        }
+    }
+
     pub fn manifest(&self) -> Result<ManifestV1, SyncError> {
         fetch_manifest(&self.payload, Some(&self.token))
     }
@@ -1016,10 +1309,23 @@ impl PairedDevice {
         fetch_snapshot_bytes(&self.payload, Some(&self.token), rev)
     }
 
+    /// Downloads the snapshot of the exact version described by the manifest.
+    /// Another generation or working day of the same revision is refused with
+    /// `SNAPSHOT_VERSION_CHANGED`, so the client requests a new manifest.
+    pub fn snapshot_of(&self, manifest: &ManifestV1) -> Result<Vec<u8>, SyncError> {
+        fetch_snapshot_version(
+            &self.payload,
+            Some(&self.token),
+            manifest.rev,
+            Some(&manifest.generation_id),
+            None,
+        )
+    }
+
     /// Downloads manifest and the matching snapshot, verifying size, checksum and identity.
     pub fn fetch_verified_snapshot(&self) -> Result<SnapshotV1, SyncError> {
         let manifest = self.manifest()?;
-        let raw = self.snapshot(manifest.rev)?;
+        let raw = self.snapshot_of(&manifest)?;
         if raw.len() as u64 != manifest.size || sha256_hex(&raw) != manifest.sha256 {
             return Err(SyncError::new("SNAPSHOT_MISMATCH", "Контрольная сумма снимка не совпадает"));
         }

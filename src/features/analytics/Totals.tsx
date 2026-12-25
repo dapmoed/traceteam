@@ -7,6 +7,8 @@ import type { ReportLevelStatus, ReportTotals } from '../../domain/statistics';
 export interface TotalsProps {
   ws: Workspace;
   view: AnalyticsView;
+  /** The actual period label of the report, not a hard-coded week. */
+  periodText: string;
 }
 
 interface LevelRow {
@@ -51,7 +53,7 @@ function Donut({ segments, total }: { segments: Array<{ id: string; name: string
   );
 }
 
-export function Totals({ view }: TotalsProps) {
+export function Totals({ view, periodText }: TotalsProps) {
   const rows: LevelRow[] = [
     { id: 'upper', title: 'Верхний уровень', totals: view.report.upper, statuses: view.report.levels.upper },
     { id: 'atomic', title: 'Атомарные задачи', totals: view.report.atomic, statuses: view.report.levels.atomic },
@@ -59,6 +61,9 @@ export function Totals({ view }: TotalsProps) {
 
   return (
     <div className="an-totals" data-testid="analytics-totals">
+      <p className="muted an-block-period" data-testid="totals-period">
+        Период: {periodText}
+      </p>
       <table className="an-table" data-testid="totals-table">
         <thead>
           <tr>
@@ -68,8 +73,8 @@ export function Totals({ view }: TotalsProps) {
             <th>В работе</th>
             <th>На паузе</th>
             <th>Закрыто</th>
-            <th>Создано за неделю</th>
-            <th>Закрыто за неделю</th>
+            <th>Создано за период</th>
+            <th>Закрыто за период</th>
             <th>Плановые часы</th>
             <th>Дней задач</th>
           </tr>
@@ -101,7 +106,7 @@ export function Totals({ view }: TotalsProps) {
 }
 
 /** Structure of the planned hours by the work types. */
-export function WorkTypes({ ws, view }: TotalsProps) {
+export function WorkTypes({ ws, view }: { ws: Workspace; view: AnalyticsView }) {
   const segments = view.report.workTypes.map((type) => ({
     id: type.workTypeId,
     name: type.name,

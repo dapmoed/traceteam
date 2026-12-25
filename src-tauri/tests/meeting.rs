@@ -83,6 +83,206 @@ fn t28_meeting_snapshot_is_stored_and_stays_unchanged() {
     assert!(stored.contains("\"parents\":3"));
 }
 
+fn draft_write(id: &str, stage: i64, cursor: Option<&str>, notes: &str) -> WriteDto {
+    WriteDto {
+        entity: "meeting".into(),
+        op: "upsert".into(),
+        id: id.into(),
+        data: Some(json!({
+            "startedAt": "2026-12-09T09:00:00Z",
+            "endedAt": null,
+            "previousEnd": null,
+            "stage": stage,
+            "cursorId": cursor,
+            "notes": notes,
+            "finalSnapshotJson": null,
+        })),
+    }
+}
+
+fn agenda_write(meeting_id: &str, subject_id: &str, position: i64, discussed_at: Option<&str>) -> WriteDto {
+    WriteDto {
+        entity: "agenda_item".into(),
+        op: "upsert".into(),
+        id: format!("{}:1:task:{}", meeting_id, subject_id),
+        data: Some(json!({
+            "meetingId": meeting_id,
+            "stage": 1,
+            "subjectKind": "task",
+            "subjectId": subject_id,
+            "position": position,
+            "discussedAt": discussed_at,
+            "skippedReason": null,
+        })),
+    }
+}
+
+fn finalized_write(id: &str, snapshot: &str, notes: &str) -> WriteDto {
+    WriteDto {
+        entity: "meeting".into(),
+        op: "upsert".into(),
+        id: id.into(),
+        data: Some(json!({
+            "startedAt": "2026-12-09T09:00:00Z",
+            "endedAt": "2026-12-09T10:00:00Z",
+            "previousEnd": null,
+            "stage": 2,
+            "cursorId": null,
+            "notes": notes,
+            "finalSnapshotJson": snapshot,
+        })),
+    }
+}
+
+fn note_write(id: &str, meeting_id: &str, body: &str, updated_at: &str) -> WriteDto {
+    WriteDto {
+        entity: "note".into(),
+        op: "upsert".into(),
+        id: id.into(),
+        data: Some(json!({
+            "scope": "meeting",
+            "subjectId": meeting_id,
+            "meetingId": meeting_id,
+            "body": body,
+            "createdAt": "2026-12-09T09:00:00Z",
+            "updatedAt": updated_at,
+        })),
+    }
+}
+
+#[test]
+fn t14_15_draft_meeting_is_created_before_notes_and_keeps_one_note() {
+    let (mut conn, path) = fresh("draft");
+    let gen = read_workspace(&conn).unwrap().generation_id;
+
+    // Review #15: a note referring to a meeting that does not exist is refused by the FK.
+    let err = apply_changes(
+        &mut conn,
+        &input("op-note-before-meeting", 0, &gen, vec![note_write("note-meeting", "meeting-draft", "Первая", "2026-12-09T09:05:00Z")]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "FOREIGN_KEY_VIOLATION");
+    assert!(read_workspace(&conn).unwrap().notes.is_empty());
+
+    // The draft meeting is created first; the stage, position, marks and text are stored.
+    let gen = read_workspace(&conn).unwrap().generation_id;
+    apply_changes(
+        &mut conn,
+        &input(
+            "op-draft",
+            0,
+            &gen,
+            vec![
+                draft_write("meeting-draft", 2, Some("task-125"), "Вторая версия"),
+                agenda_write("meeting-draft", "task-125", 0, Some("2026-12-09T09:03:00Z")),
+                agenda_write("meeting-draft", "task-126", 1, None),
+                note_write("note-meeting", "meeting-draft", "Вторая версия", "2026-12-09T09:04:00Z"),
+            ],
+        ),
+    )
+    .unwrap();
+
+    // Two edits of the same note with a stable id leave one row with the last text.
+    apply_changes(
+        &mut conn,
+        &input("op-note-1", 1, &gen, vec![note_write("note-meeting", "meeting-draft", "Первая версия", "2026-12-09T09:05:00Z")]),
+    )
+    .unwrap();
+    apply_changes(
+        &mut conn,
+        &input("op-note-2", 2, &gen, vec![note_write("note-meeting", "meeting-draft", "Вторая версия", "2026-12-09T09:06:00Z")]),
+    )
+    .unwrap();
+
+    let rows: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE meeting_id = 'meeting-draft'", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 1);
+    let body: String = conn.query_row("SELECT body FROM notes WHERE id = 'note-meeting'", [], |r| r.get(0)).unwrap();
+    assert_eq!(body, "Вторая версия");
+
+    // Reopen the database: the draft is restored with its stage, position, mark and text.
+    drop(conn);
+    let conn = open_connection(&path).unwrap();
+    let ws = read_workspace(&conn).unwrap();
+    let meeting = ws.meetings.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-draft")).unwrap();
+    assert_eq!(meeting.get("stage").and_then(|v| v.as_i64()), Some(2));
+    assert_eq!(meeting.get("cursorId").and_then(|v| v.as_str()), Some("task-125"));
+    assert_eq!(meeting.get("notes").and_then(|v| v.as_str()), Some("Вторая версия"));
+    assert!(meeting.get("endedAt").and_then(|v| v.as_str()).is_none());
+    let items = ws.agenda_items.iter().filter(|a| a.get("meetingId").and_then(|v| v.as_str()) == Some("meeting-draft")).collect::<Vec<_>>();
+    assert_eq!(items.len(), 2);
+    let marked = items.iter().find(|a| a.get("subjectId").and_then(|v| v.as_str()) == Some("task-125")).unwrap();
+    assert!(marked.get("discussedAt").and_then(|v| v.as_str()).is_some());
+    let unmarked = items.iter().find(|a| a.get("subjectId").and_then(|v| v.as_str()) == Some("task-126")).unwrap();
+    assert!(unmarked.get("discussedAt").and_then(|v| v.as_str()).is_none());
+    assert_eq!(ws.notes.iter().filter(|n| n.meeting_id.as_deref() == Some("meeting-draft")).count(), 1);
+}
+
+#[test]
+fn t15_review_meeting_is_created_before_its_dependent_rows_in_one_change_set() {
+    let (mut conn, _path) = fresh("order");
+    let gen = read_workspace(&conn).unwrap().generation_id;
+    // The incoming order puts dependent rows before the meeting: the transaction
+    // creates the meeting first, otherwise the foreign keys would reject the write.
+    let writes = vec![
+        note_write("note-order", "meeting-order", "Текст заметки", "2026-12-09T09:05:00Z"),
+        agenda_write("meeting-order", "task-125", 0, Some("2026-12-09T09:03:00Z")),
+        draft_write("meeting-order", 1, None, "Текст заметки"),
+    ];
+    apply_changes(&mut conn, &input("op-order", 0, &gen, writes)).unwrap();
+    let ws = read_workspace(&conn).unwrap();
+    assert!(ws.meetings.iter().any(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-order")));
+    assert!(ws.agenda_items.iter().any(|a| a.get("meetingId").and_then(|v| v.as_str()) == Some("meeting-order")));
+    assert!(ws.notes.iter().any(|n| n.id == "note-order" && n.meeting_id.as_deref() == Some("meeting-order")));
+}
+
+#[test]
+fn t16_meetings_of_one_day_have_unique_ids_and_finished_snapshots_are_immutable() {
+    let (mut conn, _path) = fresh("unique");
+    let gen = read_workspace(&conn).unwrap().generation_id;
+    let snapshot_a = json!({"id": "meeting-a", "date": "2026-12-09", "decisions": [{"taskId": "task-1"}]}).to_string();
+    let snapshot_b = json!({"id": "meeting-b", "date": "2026-12-09", "decisions": []}).to_string();
+
+    // Two meetings of the same day have different ids.
+    apply_changes(
+        &mut conn,
+        &input("op-a", 0, &gen, vec![finalized_write("meeting-a", &snapshot_a, "Первая")]),
+    )
+    .unwrap();
+    apply_changes(
+        &mut conn,
+        &input(
+            "op-b",
+            1,
+            &gen,
+            vec![
+                draft_write("meeting-b", 2, None, "Вторая"),
+                note_write("note-b", "meeting-b", "Вторая", "2026-12-09T11:05:00Z"),
+            ],
+        ),
+    )
+    .unwrap();
+
+    // The second finish of the same meeting cannot change the stored snapshot.
+    let gen = read_workspace(&conn).unwrap().generation_id;
+    let err = apply_changes(&mut conn, &input("op-a-again", 2, &gen, vec![finalized_write("meeting-a", &snapshot_b, "Другая")])).unwrap_err();
+    assert_eq!(err.code, "MEETING_FINALIZED");
+
+    // A note still cannot refer to a meeting that does not exist.
+    let err = apply_changes(
+        &mut conn,
+        &input("op-note-missing", 2, &gen, vec![note_write("note-missing", "meeting-missing", "Текст", "2026-12-09T11:05:00Z")]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "FOREIGN_KEY_VIOLATION");
+
+    let ws = read_workspace(&conn).unwrap();
+    assert_eq!(ws.meetings.iter().filter(|m| m.get("endedAt").and_then(|v| v.as_str()).is_some()).count(), 1);
+    assert_eq!(ws.meetings.iter().filter(|m| m.get("endedAt").and_then(|v| v.as_str()).is_none()).count(), 1);
+    let a = ws.meetings.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some("meeting-a")).unwrap();
+    assert_eq!(a.get("finalSnapshotJson").and_then(|v| v.as_str()), Some(snapshot_a.as_str()));
+    assert_eq!(ws.notes.iter().filter(|n| n.meeting_id.as_deref() == Some("meeting-b")).count(), 1);
+}
+
 #[test]
 fn t28_private_notes_are_not_part_of_the_meeting_record() {
     let (mut conn, _path) = fresh("private");

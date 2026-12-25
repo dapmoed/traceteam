@@ -54,6 +54,19 @@ export function hours(minutes: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
+/** Signed hours of a change, converted once for the screen and the export. */
+export function formatSignedHours(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return rounded > 0 ? `+${text}` : text;
+}
+
+/** Signed percent of a comparison; null means the base is empty. */
+export function formatSignedPercent(value: number | null): string {
+  if (value === null) return 'Нет базы';
+  return `${value > 0 ? '+' : ''}${value} %`;
+}
+
 /** Percent of a ratio; null without a base. */
 export function percentOf(value: number, base: number): number | null {
   if (base <= 0) return null;

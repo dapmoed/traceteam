@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../../src/dev/demo';
-import { createFakeAdapter } from '../../src/dev/fakeAdapter';
-import { WorkspaceStore } from '../../src/application/store';
+import { applyWritesToWorkspace, createFakeAdapter } from '../../src/dev/fakeAdapter';
+import { WorkspaceStore, type WorkspaceAdapter } from '../../src/application/store';
+import { err, ok } from '../../src/application/contracts';
+import { cloneWs } from '../../src/domain/model';
 import {
   collectTree,
   daysLeft,
@@ -14,6 +16,7 @@ import {
 } from '../../src/application/trash';
 import { parentSummary } from '../../src/domain/status';
 import type { Workspace } from '../../src/domain/model';
+import { runPurgeIfDue, shouldPurge, TRASH_PURGE_KEY } from '../../src/application/purgeScheduler';
 
 const demo = () => makeDemo(42, '2026-12-09');
 const taskByKey = (ws: Workspace, key: string) => ws.tasks.find((t) => t.jiraKey === key)!;
@@ -42,6 +45,30 @@ function storeOf(ws: Workspace) {
   const adapter = createFakeAdapter(ws);
   const store = new WorkspaceStore(adapter, ws);
   return { adapter, store };
+}
+
+/** In-memory adapter that mirrors the native side: read syncs asOfDay and rev. */
+function dayAwareAdapter(initial: Workspace, today: () => string) {
+  let ws = cloneWs(initial);
+  let reads = 0;
+  const calls: import('../../src/application/contracts').ChangeSet[] = [];
+  const adapter: WorkspaceAdapter = {
+    async readWorkspace() {
+      reads += 1;
+      const day = today();
+      if (ws.asOfDay !== day) ws = { ...ws, asOfDay: day, rev: ws.rev + 1 };
+      return ok(cloneWs(ws));
+    },
+    async applyChanges(input) {
+      if (input.expectedRev !== ws.rev) {
+        return err({ code: 'STALE_REVISION', message: 'Данные изменились', retryable: true });
+      }
+      ws = applyWritesToWorkspace(ws, input);
+      calls.push(input);
+      return ok({ operationId: input.operationId, generationId: ws.generationId, rev: ws.rev });
+    },
+  };
+  return { adapter, calls, reads: () => reads };
 }
 
 const ctxOf = (ws: Workspace, now: string) => ({
@@ -224,5 +251,65 @@ describe('T23 retention purge', () => {
     expect(purge.taskIds).toContain(closed.id);
     expect(purge.dependencyIds.length).toBeGreaterThan(0);
     expect(groupTaskIds(withTrash, 'group-1')).toEqual([closed.id]);
+  });
+
+  it('T23 review the change of the local day updates asOfDay and rev before a command', async () => {
+    let day = '2026-12-09';
+    const initial = smallWorkspace();
+    const eventsBefore = initial.events.length;
+    const { adapter, calls, reads } = dayAwareAdapter(initial, () => day);
+    const store = new WorkspaceStore(adapter, initial, { today: () => day });
+    expect(store.getWorkspace().asOfDay).toBe('2026-12-09');
+
+    // Midnight passes before the next command.
+    day = '2026-12-10';
+    const closed = taskByKey(initial, 'TT-126');
+    const res = await store.dispatch({ type: 'deleteTask', taskId: closed.id });
+    expect(res.ok).toBe(true);
+    const next = store.getWorkspace();
+    expect(next.asOfDay).toBe('2026-12-10');
+    expect(next.rev).toBe(initial.rev + 2);
+    expect(calls).toHaveLength(1);
+    // The command is decided against the new day, not the day of the launch.
+    expect(calls[0].day).toBe('2026-12-10');
+    const added = next.events.slice(eventsBefore);
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every((event) => event.day === '2026-12-10')).toBe(true);
+    // The old events keep their day and their UTC timestamps.
+    expect(next.events.slice(0, eventsBefore)).toEqual(initial.events);
+
+    // A day change without a command is picked up by the lifecycle check.
+    const beforeRefresh = next.rev;
+    day = '2026-12-11';
+    const refreshed = await store.refreshIfDayChanged();
+    expect(refreshed.ok).toBe(true);
+    expect(store.getWorkspace().asOfDay).toBe('2026-12-11');
+    expect(store.getWorkspace().rev).toBe(beforeRefresh + 1);
+    const readsAfterChange = reads();
+    await store.refreshIfDayChanged();
+    expect(reads()).toBe(readsAfterChange);
+  });
+
+  it('T23 review the purge is marked only after a confirmed result and is retried after a failure', async () => {
+    localStorage.removeItem(TRASH_PURGE_KEY);
+    const now = '2026-12-10T10:00:00.000Z';
+    let calls = 0;
+    const failed = await runPurgeIfDue(async () => {
+      calls += 1;
+      return { ok: false, error: { code: 'APPLY_FAILED', message: 'Сбой записи', retryable: true } };
+    }, now);
+    expect(failed?.ok).toBe(false);
+    // A failed purge is not remembered as done: the next run retries it.
+    expect(shouldPurge(now)).toBe(true);
+    expect(localStorage.getItem(TRASH_PURGE_KEY)).toBeNull();
+
+    const success = await runPurgeIfDue(async () => {
+      calls += 1;
+      return { ok: true, value: { rev: 5 } };
+    }, now);
+    expect(success?.ok).toBe(true);
+    expect(calls).toBe(2);
+    expect(shouldPurge(now)).toBe(false);
+    expect(localStorage.getItem(TRASH_PURGE_KEY)).toBe(now);
   });
 });

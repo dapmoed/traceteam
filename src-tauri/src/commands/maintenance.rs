@@ -13,7 +13,10 @@ use crate::commands::workspace::AppState;
 use crate::db::backup::{
     list_backups, missed_backup_pending, run_daily_backup, run_manual_backup, BackupKind,
 };
-use crate::db::restore::{read_identity, restore_database, verify_restore_source};
+use crate::db::restore::{
+    read_identity, restore_database_with_day, verify_restore_source, RestoreOutcome,
+};
+use rusqlite::Connection;
 
 fn err(code: &str, message: String) -> AppErrorDto {
     AppErrorDto {
@@ -91,35 +94,69 @@ pub fn default_backup_dir(db_path: &Path) -> PathBuf {
     db_path.parent().map(|p| p.join("backups")).unwrap_or_else(|| PathBuf::from("backups"))
 }
 
-/// The folder of the copies: the chosen one or the default one.
-fn folder_of(state: &AppState, folder: Option<String>) -> PathBuf {
+/// The folder of the copies: the chosen one or the default one. Only the
+/// default folder of the application is created; a chosen folder that is not
+/// available is reported and never created silently (a network folder may be
+/// temporarily disconnected).
+pub fn resolve_backup_folder(db_path: &Path, folder: Option<String>) -> Result<PathBuf, AppErrorDto> {
     match folder {
-        Some(path) if !path.trim().is_empty() => PathBuf::from(path),
-        _ => default_backup_dir(&state.db_path),
+        Some(path) if !path.trim().is_empty() => {
+            let dir = PathBuf::from(path);
+            if !dir.is_dir() {
+                return Err(err("BACKUP_FOLDER_UNAVAILABLE", "Папка резервных копий недоступна".into()));
+            }
+            Ok(dir)
+        }
+        _ => {
+            let dir = default_backup_dir(db_path);
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                err(
+                    "BACKUP_FOLDER_UNAVAILABLE",
+                    format!("Не удалось создать папку резервных копий по умолчанию: {e}"),
+                )
+            })?;
+            Ok(dir)
+        }
     }
 }
 
-/// The state of the copies of the database.
+/// The blocking task of the maintenance did not complete.
+fn task_error() -> AppErrorDto {
+    err(
+        "MAINTENANCE_TASK_FAILED",
+        "Операция обслуживания не завершена. Повторите действие.".into(),
+    )
+}
+
+/// The state of the copies of the database. Reading the folder is taken off
+/// the main thread: a chosen network folder may answer slowly (review #50).
 #[tauri::command]
-pub fn backup_status(
+pub async fn backup_status(
     state: tauri::State<'_, AppState>,
     folder: Option<String>,
     keep: usize,
     today: String,
 ) -> Result<BackupStatusDto, AppErrorDto> {
-    let dir = folder_of(&state, folder);
-    Ok(BackupStatusDto {
-        folder: dir.to_string_lossy().to_string(),
-        keep,
-        copies: entries_of(&dir),
-        missed: missed_backup_pending(&dir, &today),
-        encrypted: false,
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = resolve_backup_folder(&db_path, folder)?;
+        Ok(BackupStatusDto {
+            folder: dir.to_string_lossy().to_string(),
+            keep,
+            copies: entries_of(&dir),
+            missed: missed_backup_pending(&dir, &today),
+            encrypted: false,
+        })
     })
+    .await
+    .map_err(|_| task_error())?
 }
 
-/// Creates the daily copy of the day or a manual copy.
+/// Creates the daily copy of the day or a manual copy. The copy stays under the
+/// shared database mutex (edits wait for it), but both the copying and the
+/// waiting run off the main thread of the window (review #50).
 #[tauri::command]
-pub fn run_backup(
+pub async fn run_backup(
     state: tauri::State<'_, AppState>,
     folder: Option<String>,
     keep: usize,
@@ -127,103 +164,169 @@ pub fn run_backup(
     manual: bool,
     stamp: String,
 ) -> Result<MaintenanceResultDto, AppErrorDto> {
-    let dir = folder_of(&state, folder);
-    if !dir.is_dir() {
-        return Err(err("BACKUP_FOLDER_UNAVAILABLE", "Папка резервных копий недоступна".into()));
-    }
-    let guard = state
-        .db
-        .lock()
-        .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
-    let conn = guard
-        .as_ref()
-        .ok_or_else(|| err("DB_CLOSED", "База данных закрыта на обслуживание".into()))?;
-    let entry = if manual {
-        run_manual_backup(conn, &dir, &stamp)
-    } else {
-        run_daily_backup(conn, &dir, keep, &today)
-    }
-    .map_err(|e| err("BACKUP_FAILED", e.0))?;
-    Ok(MaintenanceResultDto {
-        ok: true,
-        message: format!("Копия создана: {}", entry.name),
-        copies: entries_of(&dir),
-        generation_id: String::new(),
+    let db = std::sync::Arc::clone(&state.db);
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = resolve_backup_folder(&db_path, folder)?;
+        let guard = db
+            .lock()
+            .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
+        let conn = guard
+            .as_ref()
+            .ok_or_else(|| err("DB_CLOSED", "База данных закрыта на обслуживание".into()))?;
+        let entry = if manual {
+            run_manual_backup(conn, &dir, &stamp)
+        } else {
+            run_daily_backup(conn, &dir, keep, &today)
+        }
+        .map_err(|e| err("BACKUP_FAILED", e.0))?;
+        Ok(MaintenanceResultDto {
+            ok: true,
+            message: format!("Копия создана: {}", entry.name),
+            copies: entries_of(&dir),
+            generation_id: String::new(),
+        })
     })
+    .await
+    .map_err(|_| task_error())?
 }
 
 /// Checks a copy apart before the restore: the integrity, the foreign keys and
-/// the version of the scheme are checked.
+/// the version of the scheme are checked. The file checks are blocking work
+/// and run off the main thread (review #50).
 #[tauri::command]
-pub fn verify_backup(source: String) -> Result<VerifyResultDto, AppErrorDto> {
-    match verify_restore_source(&PathBuf::from(source)) {
-        Ok(()) => Ok(VerifyResultDto {
+pub async fn verify_backup(source: String) -> Result<VerifyResultDto, AppErrorDto> {
+    tauri::async_runtime::spawn_blocking(move || match verify_restore_source(&PathBuf::from(source)) {
+        Ok(()) => VerifyResultDto {
             ok: true,
             message: "Копия проверена: целостность и версия схемы в порядке".into(),
-        }),
-        Err(error) => Ok(VerifyResultDto { ok: false, message: error.0 }),
-    }
+        },
+        Err(error) => VerifyResultDto { ok: false, message: error.0 },
+    })
+    .await
+    .map_err(|_| task_error())
 }
 
-/// Restores the database from the copy. The writing and the synchronisation are
-/// stopped before the file is replaced.
-#[tauri::command]
-pub fn restore_backup(
-    state: tauri::State<'_, AppState>,
-    folder: Option<String>,
-    source: String,
-) -> Result<MaintenanceResultDto, AppErrorDto> {
-    let db_path = state.db_path.clone();
-    let dir = folder_of(&state, folder);
-    let source = PathBuf::from(source);
-    // The writing and the synchronisation are stopped: the connection is taken
-    // out and closed before the file of the database is replaced.
-    let mut guard = state
-        .db
-        .lock()
-        .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
+/// Restores the database from the copy and always leaves a working connection in
+/// `slot`: on any failure the former database is reopened (review #07).
+pub fn restore_with_connection(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    dir: &Path,
+    source: &Path,
+) -> Result<RestoreOutcome, AppErrorDto> {
+    restore_with_connection_at_day(slot, db_path, dir, source, None)
+}
+
+/// Restores the database with the local day of the main machine, so the
+/// restored database gets the current working day.
+pub fn restore_with_connection_at_day(
+    slot: &mut Option<Connection>,
+    db_path: &Path,
+    dir: &Path,
+    source: &Path,
+    as_of_day: Option<&str>,
+) -> Result<RestoreOutcome, AppErrorDto> {
     let identity = {
-        let conn = guard
+        let conn = slot
             .as_ref()
             .ok_or_else(|| err("DB_CLOSED", "База данных закрыта на обслуживание".into()))?;
         read_identity(conn).map_err(|e| err("RESTORE_FAILED", e.0))?
     };
-    let closed = guard.take();
+    let closed = slot.take();
     drop(closed);
-    let outcome = restore_database(&db_path, &source, &dir, &identity)
-        .map_err(|e| err("RESTORE_FAILED", e.0))?;
-    let reopened = crate::db::open_connection(&db_path).map_err(|e| err("RESTORE_FAILED", e.to_string()))?;
-    *guard = Some(reopened);
-    Ok(MaintenanceResultDto {
-        ok: true,
-        message: format!("База восстановлена из копии {}", source.display()),
-        copies: entries_of(&dir),
-        generation_id: outcome.generation_id,
+    let outcome = restore_database_with_day(db_path, source, dir, &identity, as_of_day);
+    // The connection is returned on every path, including a refused restore.
+    match crate::db::open_connection(db_path) {
+        Ok(conn) => *slot = Some(conn),
+        Err(reopen_error) => {
+            let prefix = if outcome.is_ok() {
+                "Восстановление выполнено, но база не открылась"
+            } else {
+                "Откат восстановления не завершён: база не открылась"
+            };
+            return Err(err(
+                "RESTORE_FAILED",
+                format!("{prefix}: {reopen_error}. Закройте и снова откройте приложение"),
+            ));
+        }
+    }
+    match outcome {
+        Ok(value) => Ok(value),
+        Err(e) => Err(err(
+            "RESTORE_FAILED",
+            format!("{} Прежняя база сохранена и открыта для работы", e.0),
+        )),
+    }
+}
+
+/// Restores the database from the copy. The writing and the synchronisation are
+/// stopped before the file is replaced. The replace itself and the waiting for
+/// the shared connection run off the main thread (review #50).
+#[tauri::command]
+pub async fn restore_backup(
+    state: tauri::State<'_, AppState>,
+    folder: Option<String>,
+    source: String,
+) -> Result<MaintenanceResultDto, AppErrorDto> {
+    let db = std::sync::Arc::clone(&state.db);
+    let db_path = state.db_path.clone();
+    let clock = state.clock.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = resolve_backup_folder(&db_path, folder)?;
+        let source = PathBuf::from(source);
+        let day = clock.today_local();
+        // The writing and the synchronisation are stopped: the connection is
+        // taken out and closed before the file of the database is replaced.
+        let mut guard = db
+            .lock()
+            .map_err(|_| err("DB_LOCKED", "База данных временно занята".into()))?;
+        let outcome = restore_with_connection_at_day(&mut guard, &db_path, &dir, &source, Some(&day))?;
+        Ok(MaintenanceResultDto {
+            ok: true,
+            message: format!("База восстановлена из копии {}", source.display()),
+            copies: entries_of(&dir),
+            generation_id: outcome.generation_id,
+        })
     })
+    .await
+    .map_err(|_| task_error())?
 }
 
 /// Chooses the folder of the copies with the native dialog. On a phone there
 /// is no folder dialog, so the documents of the application are used.
+///
+/// The dialog runs on the main thread of the window, while waiting for the
+/// user runs on the blocking pool: `blocking_pick_folder` must not be called
+/// on the main thread, otherwise the dialog never answers (native check).
 #[cfg(desktop)]
-fn chosen_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
+async fn chosen_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title(title)
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
+    let app = app.clone();
+    let title = title.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title(&title)
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The folder of the copies on a phone: the documents of the application.
 #[cfg(not(desktop))]
-fn chosen_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
+async fn chosen_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
     use tauri::Manager;
     app.path().document_dir().ok()
 }
 
 /// Chooses the folder of the copies with the native dialog.
 #[tauri::command]
-pub fn choose_backup_folder(app: tauri::AppHandle) -> Option<String> {
+pub async fn choose_backup_folder(app: tauri::AppHandle) -> Option<String> {
     chosen_folder(&app, "Папка резервных копий")
+        .await
         .map(|path| path.to_string_lossy().to_string())
 }

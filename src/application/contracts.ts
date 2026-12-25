@@ -259,6 +259,7 @@ export type EntityName =
   | 'trash_group'
   | 'calendar_day'
   | 'calendar_import'
+  | 'calendar_weekly'
   | 'absence'
   | 'schedule_conflict'
   | 'setting';
@@ -387,6 +388,23 @@ export type Command =
       source: string;
       importedAt: Instant;
       days: Array<{ day: DateOnly; kind: DayKind; minutes: number; label: string | null }>;
+      /** Works selected for the replan after the calendar conflict (C5). */
+      moves?: Array<{ taskId: ID; employeeId: ID; grabbedDay: DateOnly; to: DateOnly; targetDay: DateOnly }>;
+    }
+  | { type: 'setCalendarWeek'; weekday: number; minutes: number }
+  | {
+      type: 'startMeeting';
+      meetingId: ID;
+      startedAt: Instant;
+      previousEnd?: Instant | null;
+      agenda: Array<{ subjectKind: string; subjectId: ID }>;
+    }
+  | {
+      type: 'setMeetingDiscussed';
+      meetingId: ID;
+      taskId: ID;
+      discussed: boolean;
+      position?: number;
     }
   | {
       type: 'finalizeMeeting';

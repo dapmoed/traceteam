@@ -32,6 +32,11 @@ export function normalizeNativeError(e: unknown): { code: string; message: strin
   return { code: 'NATIVE_ERROR', message: 'Операция не выполнена', retryable: false };
 }
 
+/** Errors thrown by the transport itself carry no structured message. */
+function isStructuredError(e: unknown): boolean {
+  return Boolean(e) && typeof e === 'object' && typeof (e as InvokeError).message === 'string';
+}
+
 export function createTauriAdapter(): WorkspaceAdapter {
   return {
     async readWorkspace(): Promise<Result<Workspace>> {
@@ -40,7 +45,8 @@ export function createTauriAdapter(): WorkspaceAdapter {
         const raw = await invoke<unknown>('read_workspace');
         return parseWorkspace(raw);
       } catch (e) {
-        return { ok: false, error: normalizeNativeError(e) };
+        if (isStructuredError(e)) return { ok: false, error: normalizeNativeError(e) };
+        return err({ code: 'READ_FAILED', message: 'Не удалось прочитать данные приложения', retryable: true });
       }
     },
     async applyChanges(input: ChangeSet): Promise<Result<ApplyChangesResult>> {
@@ -48,11 +54,18 @@ export function createTauriAdapter(): WorkspaceAdapter {
       try {
         const result = await invoke<ApplyChangesResult>('apply_changes', { input });
         if (!result || typeof result.rev !== 'number') {
-          return err({ code: 'INVALID_RESPONSE', message: 'Некорректный ответ приложения' });
+          return err({ code: 'INVALID_RESPONSE', message: 'Некорректный ответ приложения', retryable: true });
         }
         return ok(result);
       } catch (e) {
-        return { ok: false, error: normalizeNativeError(e) };
+        if (isStructuredError(e)) return { ok: false, error: normalizeNativeError(e) };
+        // The response was lost: the change may already be committed. The
+        // store repeats the identical ChangeSet with the same operationId.
+        return err({
+          code: 'UNCONFIRMED_WRITE',
+          message: 'Связь с приложением прервана: результат сохранения неизвестен. Повторите сохранение.',
+          retryable: true,
+        });
       }
     },
   };

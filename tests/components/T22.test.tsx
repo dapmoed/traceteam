@@ -130,4 +130,87 @@ describe('T22 registry screen', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toBe(taskByKey(store.getWorkspace(), 'TT-127').id);
   });
+
+  it('T22 review invalid title keeps the editor with entered text and shows the actual status', async () => {
+    const { store } = wired();
+    render(<Harness store={store} />);
+    expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Нет несохранённых изменений');
+    fireEvent.click(screen.getByTestId('register-edit-TT-130'));
+    const input = await screen.findByTestId('register-title-input');
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('register-notice')).toHaveTextContent('Название не может быть пустым');
+    });
+    // The editor is still open with the entered text and the footer reports the failure.
+    expect(screen.getByTestId('register-title-input')).toBeInTheDocument();
+    expect(screen.getByTestId('register-title-input')).toHaveValue('   ');
+    expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Название не может быть пустым');
+    expect(screen.getByTestId('register-footer-saved')).not.toHaveTextContent('Изменения сохранены');
+    expect(store.getWorkspace().tasks.find((t) => t.jiraKey === 'TT-130')!.title).toBe('Параллельная доработка API почты');
+
+    const fixed = screen.getByTestId('register-title-input');
+    fireEvent.change(fixed, { target: { value: 'Работа после исправления' } });
+    fireEvent.keyDown(fixed, { key: 'Enter' });
+    await waitFor(() => {
+      expect(store.getWorkspace().tasks.find((t) => t.jiraKey === 'TT-130')!.title).toBe('Работа после исправления');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('register-title-input')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Изменения сохранены');
+    expect(screen.queryByTestId('register-notice')).not.toBeInTheDocument();
+  });
+
+  it('T22 review write failure keeps the entered text for retry and reports the error', async () => {
+    const ws0 = makeDemo(42, '2026-12-09');
+    let fail = true;
+    const adapter = createFakeAdapter(ws0, {
+      failApply: () => (fail ? { code: 'DISK_FULL', message: 'Нет места на диске', retryable: true } : null),
+    });
+    const store = new WorkspaceStore(adapter, ws0);
+    render(<Harness store={store} />);
+    fireEvent.click(screen.getByTestId('register-edit-TT-130'));
+    const input = await screen.findByTestId('register-title-input');
+    fireEvent.change(input, { target: { value: 'Текст при отказе' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Нет места на диске');
+    });
+    expect(screen.getByTestId('register-title-input')).toHaveValue('Текст при отказе');
+    expect(screen.getByTestId('register-notice')).toHaveTextContent('Нет места на диске');
+    expect(store.getWorkspace().tasks.find((t) => t.jiraKey === 'TT-130')!.title).toBe('Параллельная доработка API почты');
+
+    fail = false;
+    fireEvent.keyDown(screen.getByTestId('register-title-input'), { key: 'Enter' });
+    await waitFor(() => {
+      expect(store.getWorkspace().tasks.find((t) => t.jiraKey === 'TT-130')!.title).toBe('Текст при отказе');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('register-title-input')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Изменения сохранены');
+  });
+
+  it('T22 review clearing the optional Jira key is saved as null', async () => {
+    const { store, adapter } = wired();
+    render(<Harness store={store} />);
+    const row = screen.getByTestId('register-row-TT-130');
+    fireEvent.doubleClick(row.querySelector('.register-key')!);
+    const input = await screen.findByTestId('register-key-input');
+    expect(input).toHaveValue('TT-130');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(store.getWorkspace().tasks.find((t) => t.title === 'Параллельная доработка API почты')!.jiraKey).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('register-key-input')).not.toBeInTheDocument();
+    });
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].writes[0].data).toMatchObject({ jiraKey: null });
+    expect(screen.getByTestId('register-footer-saved')).toHaveTextContent('Изменения сохранены');
+  });
 });

@@ -49,12 +49,17 @@ export function foregroundFor(bg: string): string {
  * closed is purple and paused is dark orange regardless of the work type;
  * open is grey; active work uses its directory work type colour.
  */
-export function statusColorVars(atomic: Atomic | undefined, workType: WorkType | undefined): { bg: string; fg: string } {
+export function statusColorVars(
+  atomic: Atomic | undefined,
+  workType: WorkType | undefined,
+  workTypeColorOverride?: string,
+): { bg: string; fg: string } {
   if (!atomic) return { bg: 'var(--status-open-bg)', fg: 'var(--status-open-fg)' };
   if (atomic.status === 'closed') return { bg: 'var(--status-closed-bg)', fg: 'var(--status-closed-fg)' };
   if (atomic.status === 'paused') return { bg: 'var(--status-paused-bg)', fg: 'var(--status-paused-fg)' };
   if (atomic.status === 'open') return { bg: 'var(--status-open-bg)', fg: 'var(--status-open-fg)' };
-  if (workType?.color) return { bg: workType.color, fg: foregroundFor(workType.color) };
+  const color = workTypeColorOverride ?? workType?.color;
+  if (color) return { bg: color, fg: foregroundFor(color) };
   return { bg: 'var(--status-open-bg)', fg: 'var(--status-open-fg)' };
 }
 
@@ -133,6 +138,7 @@ export interface TaskBarProps {
   period: Period;
   cycleId: string;
   rowIndex: number;
+  workTypeColor?: string;
   left: number;
   width: number;
   top: number;
@@ -160,6 +166,7 @@ export function TaskBar(props: TaskBarProps) {
     period,
     cycleId,
     rowIndex,
+    workTypeColor,
     left,
     width,
     top,
@@ -174,7 +181,7 @@ export function TaskBar(props: TaskBarProps) {
     onHoverStart,
     onHoverEnd,
   } = props;
-  const colors = statusColorVars(atomic, workType);
+  const colors = statusColorVars(atomic, workType, workTypeColor);
   const label = barLabel(task, parent, width);
   const tooltip = barTooltip({ task, parent, atomic, workType, cycle, period, employeeName });
   return (

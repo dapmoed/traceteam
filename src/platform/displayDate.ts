@@ -35,3 +35,8 @@ export function formatDisplayTimestamp(value: string): string {
 export function formatLocalDate(date: Date): string {
   return formatDisplayDate(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
 }
+
+/** The local calendar day of the main machine (YYYY-MM-DD), never UTC. */
+export function localDateString(date: Date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}

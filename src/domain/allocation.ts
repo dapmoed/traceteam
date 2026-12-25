@@ -1,7 +1,7 @@
 /** Plan allocation with overload and utilization (C5.4, T17). */
-import type { Allocation, AtomicStatus, Cycle, DateOnly, Filter, ID, WorkCalendar, Workspace } from './model.ts';
+import type { Allocation, AtomicStatus, Cycle, DateOnly, Filter, FrozenDay, ID, WorkCalendar, Workspace } from './model.ts';
 import { addDays, eachDay, sortPeriods } from './model.ts';
-import { capacity, effectiveCalendar } from './calendar.ts';
+import { capacity, dayCapacity, effectiveCalendar } from './calendar.ts';
 
 export interface AllocationResult {
   days: Allocation[];
@@ -16,22 +16,26 @@ export interface AllocationResult {
  */
 export function allocate(cycle: Cycle, cal: WorkCalendar, standardDayMinutes = 480): AllocationResult {
   const employeeId = cycle.employeeId;
-  const availableDays: DateOnly[] = [];
+  // Capacity is read once per unique day of the periods: the calendar does not
+  // change while the cycle is allocated, so the three passes of the allocation
+  // share the same values instead of resolving the calendar again.
+  const available: Array<{ day: DateOnly; cap: number }> = [];
   if (employeeId) {
     const seen = new Set<string>();
     for (const p of sortPeriods(cycle.periods)) {
       for (const day of eachDay(p.start, p.end)) {
         if (seen.has(day)) continue;
         seen.add(day);
-        if (capacity(cal, employeeId, day) > 0) availableDays.push(day);
+        const cap = capacity(cal, employeeId, day);
+        if (cap > 0) available.push({ day, cap });
       }
     }
-    availableDays.sort();
+    available.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   }
 
-  const totalCapacity = availableDays.reduce((sum, d) => sum + capacity(cal, employeeId!, d), 0);
+  const totalCapacity = available.reduce((sum, item) => sum + item.cap, 0);
 
-  if (availableDays.length === 0 || !employeeId) {
+  if (available.length === 0 || !employeeId) {
     return { days: [], unallocatedMin: cycle.estimateMin ?? 0 };
   }
 
@@ -40,9 +44,8 @@ export function allocate(cycle: Cycle, cal: WorkCalendar, standardDayMinutes = 4
   const days: Allocation[] = [];
   let remaining = target;
 
-  availableDays.forEach((day, index) => {
-    const cap = capacity(cal, employeeId, day);
-    const isLast = index === availableDays.length - 1;
+  available.forEach(({ day, cap }, index) => {
+    const isLast = index === available.length - 1;
     if (estimatedByDuration) {
       days.push({
         day,
@@ -137,6 +140,24 @@ export function passesWorkFilter(ws: Workspace, filter: Filter, subject: WorkFil
 }
 
 /**
+ * Whether an allocation entry of an atomic task belongs to the report filter.
+ * The status of the task is the status at the end of the period (C5.5).
+ */
+export function allocationMatches(
+  ws: Workspace,
+  atomic: { taskId: ID; workTypeId: ID | null; status: AtomicStatus },
+  employeeId: ID,
+  filter: Filter,
+  statuses?: ReadonlyMap<ID, AtomicStatus>,
+): boolean {
+  return passesWorkFilter(ws, filter, {
+    employeeId,
+    workTypeId: atomic.workTypeId,
+    status: statuses?.get(atomic.taskId) ?? atomic.status,
+  });
+}
+
+/**
  * All planned minutes of the workspace as Allocation rows (C5.4):
  * - a closed cycle is counted once and only from its frozen_days;
  * - a current open cycle is allocated by `allocate`;
@@ -147,22 +168,36 @@ export function collectAllocations(
   ws: Workspace,
   cal: WorkCalendar = effectiveCalendar(ws),
   filter?: Filter,
+  statuses?: ReadonlyMap<ID, AtomicStatus>,
 ): Allocation[] {
   const out: Allocation[] = [];
   const taskById = new Map(ws.tasks.map((t) => [t.id, t]));
+  // Cycles and frozen days are indexed once instead of filtering the full
+  // workspace for every atomic task and every closed cycle.
+  const cyclesByTask = new Map<ID, Cycle[]>();
+  for (const cycle of ws.cycles) {
+    const list = cyclesByTask.get(cycle.taskId);
+    if (list) list.push(cycle);
+    else cyclesByTask.set(cycle.taskId, [cycle]);
+  }
+  const frozenByCycle = new Map<ID, FrozenDay[]>();
+  for (const frozen of ws.frozenDays) {
+    const list = frozenByCycle.get(frozen.cycleId);
+    if (list) list.push(frozen);
+    else frozenByCycle.set(frozen.cycleId, [frozen]);
+  }
   const processedCycles = new Set<string>();
   for (const atomic of ws.atomics) {
     const task = taskById.get(atomic.taskId);
     if (!task || task.trashGroupId) continue;
-    const cycles = ws.cycles.filter((c) => c.taskId === task.id);
+    const cycles = cyclesByTask.get(task.id) ?? [];
     for (const cycle of cycles) {
       if (processedCycles.has(cycle.id)) continue;
       processedCycles.add(cycle.id);
+      const frozen = frozenByCycle.get(cycle.id) ?? [];
       const entries: Allocation[] =
         cycle.closedOn !== null
-          ? ws.frozenDays
-              .filter((f) => f.cycleId === cycle.id)
-              .map((f) => ({
+          ? frozen.map((f) => ({
                 day: f.day,
                 minutes: f.minutes,
                 taskId: task.id,
@@ -178,7 +213,7 @@ export function collectAllocations(
           !passesWorkFilter(ws, filter, {
             employeeId: entry.employeeId,
             workTypeId: atomic.workTypeId,
-            status: atomic.status,
+            status: statuses?.get(task.id) ?? atomic.status,
           })
         ) {
           continue;
@@ -191,12 +226,56 @@ export function collectAllocations(
 }
 
 /**
+ * Capacity of the days of a period, indexed once for the whole team:
+ * the calendar is resolved per day instead of per employee and per day,
+ * and absence ranges become a set of blocked day indexes of the employee.
+ */
+export interface CalendarDayIndex {
+  days: DateOnly[];
+  /** Team capacity before absences, aligned with `days`. */
+  base: number[];
+  /** Day indexes blocked by an absence of the employee. */
+  absentByEmployee: Map<ID, Set<number>>;
+}
+
+export function indexCalendarDays(cal: WorkCalendar, from: DateOnly, to: DateOnly): CalendarDayIndex {
+  const days = eachDay(from, to);
+  const base = days.map((day) => dayCapacity(cal, day));
+  const indexByDay = new Map(days.map((day, index) => [day, index]));
+  const absentByEmployee = new Map<ID, Set<number>>();
+  for (const absence of cal.absences ?? []) {
+    const start = absence.start < from ? from : absence.start;
+    const end = absence.end > to ? to : absence.end;
+    if (start > end) continue;
+    let set = absentByEmployee.get(absence.employeeId);
+    if (!set) {
+      set = new Set<number>();
+      absentByEmployee.set(absence.employeeId, set);
+    }
+    for (const day of eachDay(start, end)) {
+      const index = indexByDay.get(day);
+      if (index !== undefined) set.add(index);
+    }
+  }
+  return { days, base, absentByEmployee };
+}
+
+/**
  * Utilization per employee for a filter period. Closed cycles contribute their
  * frozen allocation exactly once; open cycles are allocated. Minutes are summed
  * without capping at 100%, overload is reported separately. Employee filter
- * counts only the selected assignee's work.
+ * counts only the selected assignee's work. `allocations` may carry the full
+ * (unfiltered) allocation rows of the same workspace and calendar; they are
+ * matched against the filter here instead of running the allocation again.
  */
-export function utilization(ws: Workspace, filter: Filter, cal: WorkCalendar = effectiveCalendar(ws)): Utilization[] {
+export function utilization(
+  ws: Workspace,
+  filter: Filter,
+  cal: WorkCalendar = effectiveCalendar(ws),
+  statuses?: ReadonlyMap<ID, AtomicStatus>,
+  allocations?: Allocation[],
+  dayIndex?: CalendarDayIndex,
+): Utilization[] {
   const employees = ws.employees.filter(
     (e) =>
       !e.archivedAt &&
@@ -204,8 +283,23 @@ export function utilization(ws: Workspace, filter: Filter, cal: WorkCalendar = e
       (filter.roleIds.length === 0 || filter.roleIds.includes(e.roleId)),
   );
 
+  const atomicById = allocations ? new Map(ws.atomics.map((a) => [a.taskId, a])) : null;
+  const rows = allocations ?? collectAllocations(ws, cal, filter, statuses);
   const byEmployee = new Map<string, Map<DateOnly, { minutes: number; plannedTasks: number }>>();
-  for (const a of collectAllocations(ws, cal, filter)) {
+  for (const a of rows) {
+    if (allocations && atomicById) {
+      const atomic = atomicById.get(a.taskId);
+      if (!atomic) continue;
+      if (
+        !passesWorkFilter(ws, filter, {
+          employeeId: a.employeeId,
+          workTypeId: atomic.workTypeId,
+          status: statuses?.get(a.taskId) ?? atomic.status,
+        })
+      ) {
+        continue;
+      }
+    }
     if (a.day < filter.from || a.day > filter.to) continue;
     let map = byEmployee.get(a.employeeId);
     if (!map) {
@@ -218,17 +312,20 @@ export function utilization(ws: Workspace, filter: Filter, cal: WorkCalendar = e
     map.set(a.day, cell);
   }
 
+  const index = dayIndex ?? indexCalendarDays(cal, filter.from, filter.to);
   const result: Utilization[] = [];
   for (const emp of employees) {
     const map = byEmployee.get(emp.id) ?? new Map();
+    const absent = index.absentByEmployee.get(emp.id);
     let availableMin = 0;
     let availableDays = 0;
     let allocatedMin = 0;
     let plannedDays = 0;
     let overloadMin = 0;
     let peak: { day: DateOnly; minutes: number } | undefined;
-    for (const day of eachDay(filter.from, filter.to)) {
-      const cap = capacity(cal, emp.id, day);
+    for (let position = 0; position < index.days.length; position += 1) {
+      const day = index.days[position];
+      const cap = absent?.has(position) ? 0 : index.base[position];
       if (cap > 0) {
         availableMin += cap;
         availableDays += 1;

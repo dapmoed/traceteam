@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use crate::commands::dto::AppErrorDto;
 
-use super::calendar::{validate_absence_dates, validate_calendar_day, validate_calendar_import};
+use super::calendar::{
+    validate_absence_dates, validate_calendar_day, validate_calendar_import, validate_calendar_week,
+};
 use super::deadlines::{validate_composite_state, validate_deadline_change};
 use super::periods::{
     baseline_tuple_from_json, validate_baseline_immutable, validate_cycle_periods, validate_period_write,
@@ -702,6 +704,16 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
             }
         }
         "note" => {
+            match op {
+                "delete" => {
+                    // The delete write of the application carries only the id
+                    // (the owner's personal note is removed by the command).
+                    conn.execute("DELETE FROM notes WHERE id = ?1", params![w.id]).map_err(map_db_error)?;
+                    return Ok(());
+                }
+                "upsert" => {}
+                _ => return Err(err("INVALID_WRITE", "Операция не поддерживается для заметки")),
+            }
             let d = data_obj(w)?;
             match op {
                 "upsert" => {
@@ -721,9 +733,7 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
                     )
                     .map_err(map_db_error)?;
                 }
-                "delete" => {
-                    conn.execute("DELETE FROM notes WHERE id = ?1", params![w.id]).map_err(map_db_error)?;
-                }
+                "delete" => {}
                 _ => return Err(err("INVALID_WRITE", "Операция не поддерживается для заметки")),
             }
         }
@@ -810,6 +820,17 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
             let d = data_obj(w)?;
             let day = opt_str(d, "day").unwrap_or_else(|| w.id.clone());
             let layer = opt_str(d, "layer").unwrap_or_else(|| "override".into());
+            if op == "delete" {
+                if layer != "import" && layer != "override" {
+                    return Err(err("VALIDATION_ERROR", "Некорректный слой календаря"));
+                }
+                conn.execute(
+                    "DELETE FROM calendar_days WHERE day = ?1 AND layer = ?2",
+                    params![day, layer],
+                )
+                .map_err(map_db_error)?;
+                return Ok(());
+            }
             let kind = req_str(d, "kind")?;
             let minutes = d.get("minutes").and_then(|v| v.as_i64()).unwrap_or(0);
             validate_calendar_day(&day, kind, minutes)?;
@@ -829,6 +850,22 @@ fn apply_write(conn: &Connection, w: &WriteDto) -> Result<(), AppErrorDto> {
                     opt_str(d, "source"),
                     opt_str(d, "importDay"),
                 ],
+            )
+            .map_err(map_db_error)?;
+        }
+        "calendar_weekly" => {
+            let d = data_obj(w)?;
+            let weekday = d
+                .get("weekday")
+                .and_then(|v| v.as_i64())
+                .or_else(|| w.id.parse::<i64>().ok())
+                .ok_or_else(|| err("VALIDATION_ERROR", "Не указан день недели"))?;
+            let minutes = d.get("minutes").and_then(|v| v.as_i64()).unwrap_or(-1);
+            validate_calendar_week(weekday, minutes)?;
+            conn.execute(
+                "INSERT INTO calendar_weekly(weekday, minutes) VALUES (?1, ?2)
+                 ON CONFLICT(weekday) DO UPDATE SET minutes = excluded.minutes",
+                params![weekday, minutes],
             )
             .map_err(map_db_error)?;
         }
@@ -1002,7 +1039,16 @@ pub fn apply_changes(conn: &mut Connection, input: &ApplyChangesInput) -> Result
     let new_rev = meta_rev + 1;
 
     validate_baseline_requests(&tx, &input.writes)?;
-    for w in &input.writes {
+    // The imported calendar record creates the row the days refer to: it is
+    // written first whatever the order of the incoming writes (review #04).
+    for w in input.writes.iter().filter(|w| w.entity == "calendar_import") {
+        apply_write(&tx, w)?;
+    }
+    // The meeting creates the row its notes and agenda items refer to (review #15).
+    for w in input.writes.iter().filter(|w| w.entity == "meeting") {
+        apply_write(&tx, w)?;
+    }
+    for w in input.writes.iter().filter(|w| w.entity != "calendar_import" && w.entity != "meeting") {
         apply_write(&tx, w)?;
     }
 

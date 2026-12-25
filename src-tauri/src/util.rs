@@ -1,11 +1,18 @@
 //! Small native utilities without extra dependencies.
+//!
+//! The working day of the main machine is its local calendar day. Events keep
+//! UTC timestamps; only the day used by commands and reads is local.
+use std::sync::{Arc, Mutex};
 
 pub fn now_iso() -> String {
-    let secs = std::time::SystemTime::now()
+    iso_from_epoch(system_epoch() as u64)
+}
+
+pub fn system_epoch() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    iso_from_epoch(secs)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 pub fn iso_from_epoch(secs: u64) -> String {
@@ -25,8 +32,146 @@ pub fn iso_from_epoch(secs: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
+/// The local calendar day of the UTC instant at the given offset.
+pub fn local_day_from_epoch(epoch_secs: i64, offset_minutes: i32) -> String {
+    let local = epoch_secs + i64::from(offset_minutes) * 60;
+    let iso = iso_from_epoch(local.max(0) as u64);
+    iso[0..10].to_string()
+}
+
+#[cfg(unix)]
+fn system_local_today() -> String {
+    // POSIX `struct tm` on 64-bit macOS/Linux. Only the date fields are read.
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+        tm_gmtoff: i64,
+        tm_zone: *const i8,
+    }
+    extern "C" {
+        fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
+    }
+    let now = system_epoch();
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        tm_gmtoff: 0,
+        tm_zone: std::ptr::null(),
+    };
+    let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
+    if !ok {
+        return iso_from_epoch(now.max(0) as u64)[0..10].to_string();
+    }
+    format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+}
+
+#[cfg(windows)]
+fn system_local_today() -> String {
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct SystemTime {
+        w_year: u16,
+        w_month: u16,
+        w_day_of_week: u16,
+        w_day: u16,
+        w_hour: u16,
+        w_minute: u16,
+        w_second: u16,
+        w_milliseconds: u16,
+    }
+    extern "system" {
+        fn GetLocalTime(result: *mut SystemTime);
+    }
+    let mut time = SystemTime {
+        w_year: 0,
+        w_month: 0,
+        w_day_of_week: 0,
+        w_day: 0,
+        w_hour: 0,
+        w_minute: 0,
+        w_second: 0,
+        w_milliseconds: 0,
+    };
+    unsafe { GetLocalTime(&mut time) };
+    format!("{:04}-{:02}-{:02}", time.w_year, time.w_month, time.w_day)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn system_local_today() -> String {
+    iso_from_epoch(system_epoch().max(0) as u64)[0..10].to_string()
+}
+
+/// The clock of the main machine. Tests and controlled scenarios replace the
+/// system time with a managed instant and UTC offset; events still use UTC.
+#[derive(Clone)]
+pub struct Clock {
+    managed: Arc<Mutex<Option<(i64, i32)>>>,
+}
+
+impl Clock {
+    pub fn system() -> Self {
+        Self { managed: Arc::new(Mutex::new(None)) }
+    }
+
+    /// A managed clock: epoch seconds and the local UTC offset in minutes.
+    pub fn managed(epoch_secs: i64, offset_minutes: i32) -> Self {
+        Self { managed: Arc::new(Mutex::new(Some((epoch_secs, offset_minutes)))) }
+    }
+
+    pub fn set_managed(&self, epoch_secs: i64, offset_minutes: i32) {
+        if let Ok(mut guard) = self.managed.lock() {
+            *guard = Some((epoch_secs, offset_minutes));
+        }
+    }
+
+    /// Moves the managed clock (sleep, missed days). The system clock is unaffected.
+    pub fn advance(&self, seconds: i64) {
+        if let Ok(mut guard) = self.managed.lock() {
+            if let Some((epoch, offset)) = *guard {
+                *guard = Some((epoch.saturating_add(seconds), offset));
+            }
+        }
+    }
+
+    pub fn now_epoch(&self) -> i64 {
+        match self.managed.lock().ok().and_then(|guard| *guard) {
+            Some((epoch, _)) => epoch,
+            None => system_epoch(),
+        }
+    }
+
+    /// UTC instant of the event timestamps (never the local day).
+    pub fn now_iso(&self) -> String {
+        iso_from_epoch(self.now_epoch().max(0) as u64)
+    }
+
+    /// Local calendar day of the main machine.
+    pub fn today_local(&self) -> String {
+        match self.managed.lock().ok().and_then(|guard| *guard) {
+            Some((epoch, offset)) => local_day_from_epoch(epoch, offset),
+            None => system_local_today(),
+        }
+    }
+}
+
 pub fn today_iso() -> String {
-    now_iso()[0..10].to_string()
+    Clock::system().today_local()
 }
 
 pub fn is_date_only(value: &str) -> bool {

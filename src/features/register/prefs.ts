@@ -47,7 +47,8 @@ export const CLOSED_COLUMN_WIDTHS: Record<Exclude<RegisterColumnId, 'title'>, nu
   start: 115,
   end: 115,
   progress: 144,
-  actions: 48,
+  // Both row actions (edit and delete) must stay fully visible (review #35).
+  actions: 84,
 };
 
 export const OPEN_COLUMN_WIDTHS: Record<Exclude<RegisterColumnId, 'title'>, number> = {
@@ -60,11 +61,13 @@ export const OPEN_COLUMN_WIDTHS: Record<Exclude<RegisterColumnId, 'title'>, numb
   start: 88,
   end: 88,
   progress: 122,
-  actions: 33,
+  actions: 84,
 };
 
 export const COLUMN_WIDTH_MIN = 40;
 export const COLUMN_WIDTH_MAX = 1200;
+/** Minimal readable width of the task title column (review #35). */
+export const TITLE_MIN_WIDTH = 180;
 
 export const REGISTER_PREFS_KEY = 'traceteam.register.prefs';
 
@@ -118,7 +121,10 @@ export function effectiveColumnWidth(
   panelOpen: boolean,
 ): number | null {
   const custom = widths[id];
-  if (id === 'title') return custom ?? null;
+  if (id === 'title') {
+    if (typeof custom !== 'number' || !Number.isFinite(custom)) return null;
+    return Math.max(TITLE_MIN_WIDTH, clampColumnWidth(custom));
+  }
   if (typeof custom === 'number' && Number.isFinite(custom)) return clampColumnWidth(custom);
   const base = panelOpen ? OPEN_COLUMN_WIDTHS : CLOSED_COLUMN_WIDTHS;
   return base[id];

@@ -7,6 +7,7 @@
  */
 import type { AtomicStatus, Filter, ID, Task, Workspace } from './model.ts';
 import { parentSummary } from './status.ts';
+import { statusesAt } from './reportState.ts';
 
 export type ReportFilter = Filter;
 
@@ -59,21 +60,32 @@ function roleOfEmployee(ws: Workspace, employeeId: ID | null): ID | null {
 }
 
 /** Employee and role of an atomic task are its own (§8.4). */
-function atomicMatches(ws: Workspace, filter: ReportFilter, taskId: ID): boolean {
+function atomicMatches(
+  ws: Workspace,
+  filter: ReportFilter,
+  taskId: ID,
+  statuses?: ReadonlyMap<ID, AtomicStatus>,
+): boolean {
   const atomic = atomicOf(ws, taskId);
   if (!atomic) return false;
-  const employeeId = assigneeOf(ws, taskId);
+  const cycles = ws.cycles.filter((cycle) => cycle.taskId === taskId && cycle.employeeId !== null);
   if (filter.employeeIds.length > 0) {
-    if (employeeId === null || !filter.employeeIds.includes(employeeId)) return false;
+    if (!cycles.some((cycle) => filter.employeeIds.includes(cycle.employeeId as ID))) return false;
   }
   if (filter.roleIds.length > 0) {
-    const roleId = roleOfEmployee(ws, employeeId);
-    if (roleId === null || !filter.roleIds.includes(roleId)) return false;
+    const hasRole = cycles.some((cycle) => {
+      const roleId = roleOfEmployee(ws, cycle.employeeId);
+      return roleId !== null && filter.roleIds.includes(roleId);
+    });
+    if (!hasRole) return false;
   }
   if (filter.workTypeIds.length > 0) {
     if (atomic.workTypeId === null || !filter.workTypeIds.includes(atomic.workTypeId)) return false;
   }
-  if (filter.statuses.length > 0 && !filter.statuses.includes(atomic.status)) return false;
+  if (filter.statuses.length > 0) {
+    const status = (statuses ?? statusesAt(ws, filter.to)).get(taskId) ?? atomic.status;
+    if (!filter.statuses.includes(status)) return false;
+  }
   return true;
 }
 
@@ -81,7 +93,12 @@ function atomicMatches(ws: Workspace, filter: ReportFilter, taskId: ID): boolean
  * Composite parents: employee and role belong to the lead analyst, the work
  * type means the presence of at least one subtask of that type (§8.4).
  */
-export function compositeMatches(ws: Workspace, filter: ReportFilter, taskId: ID): boolean {
+export function compositeMatches(
+  ws: Workspace,
+  filter: ReportFilter,
+  taskId: ID,
+  statuses?: ReadonlyMap<ID, AtomicStatus>,
+): boolean {
   const composite = compositeOf(ws, taskId);
   if (!composite) return false;
   const leadId = composite.leadAnalystId ?? null;
@@ -101,7 +118,7 @@ export function compositeMatches(ws: Workspace, filter: ReportFilter, taskId: ID
     if (!hasType) return false;
   }
   if (filter.statuses.length > 0) {
-    const status = parentSummary(ws, taskId).status;
+    const status = (statuses ?? statusesAt(ws, filter.to)).get(taskId) ?? parentSummary(ws, taskId).status;
     if (!filter.statuses.includes(status)) return false;
   }
   return true;
@@ -109,12 +126,13 @@ export function compositeMatches(ws: Workspace, filter: ReportFilter, taskId: ID
 
 /** Upper level: composite parents and standalone atomic tasks. */
 export function selectUpperTasks(ws: Workspace, filter: ReportFilter): Task[] {
+  const statuses = filter.statuses.length > 0 ? statusesAt(ws, filter.to) : undefined;
   const out: Task[] = [];
   for (const task of ws.tasks) {
     if (task.trashGroupId) continue;
     if (task.kind === 'composite') {
-      if (compositeMatches(ws, filter, task.id)) out.push(task);
-    } else if (task.parentId === null && atomicMatches(ws, filter, task.id)) {
+      if (compositeMatches(ws, filter, task.id, statuses)) out.push(task);
+    } else if (task.parentId === null && atomicMatches(ws, filter, task.id, statuses)) {
       out.push(task);
     }
   }
@@ -123,10 +141,11 @@ export function selectUpperTasks(ws: Workspace, filter: ReportFilter): Task[] {
 
 /** Atomic level: standalone tasks and subtasks. */
 export function selectAtomicTasks(ws: Workspace, filter: ReportFilter): Task[] {
+  const statuses = filter.statuses.length > 0 ? statusesAt(ws, filter.to) : undefined;
   const out: Task[] = [];
   for (const task of ws.tasks) {
     if (task.trashGroupId || task.kind !== 'atomic') continue;
-    if (atomicMatches(ws, filter, task.id)) out.push(task);
+    if (atomicMatches(ws, filter, task.id, statuses)) out.push(task);
   }
   return out;
 }

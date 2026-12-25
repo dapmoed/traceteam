@@ -10,6 +10,8 @@ import {
 import type { Cycle, Workspace } from '../../domain/model';
 import { eachDay } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
+import { loadPreferences, savePreferences } from '../../platform/preferences';
+import { usePreferences } from '../../platform/usePreferences';
 import {
   selectPlannerData,
   selectPlannerUtilization,
@@ -62,7 +64,9 @@ export interface PlannerProps {
   onCreateTask?: () => void;
   /** Task focused from another screen (registry): the bar is selected and scrolled into view. */
   focusTaskId?: string | null;
-  /** Called once the focused task has been handled, so the host can clear the request. */
+  /** Employee focused from the profile (T26, review #23): the row is highlighted and scrolled into view. */
+  focusEmployeeId?: string | null;
+  /** Called once the focused target has been handled, so the host can clear the request. */
   onFocusHandled?: () => void;
 }
 
@@ -81,6 +85,12 @@ function oneMonthRange(anchor: string) {
 
 function anchoredRange(anchor: string, scale: '1' | '2') {
   return scale === '2' ? twoMonthRange(anchor) : oneMonthRange(anchor);
+}
+
+/** Whether the saved range has the same length as the chosen scale (review #38). */
+function rangeMatchesScale(range: { start: string; end: string }, scale: '1' | '2'): boolean {
+  const oneMonth = range.start.slice(0, 7) === range.end.slice(0, 7);
+  return scale === '1' ? oneMonth : !oneMonth;
 }
 
 interface DragRuntime {
@@ -132,16 +142,25 @@ export function Planner({
   onOpenTask,
   onCreateTask,
   focusTaskId,
+  focusEmployeeId,
   onFocusHandled,
 }: PlannerProps) {
+  // The device settings are the single source of truth for the planner scale,
+  // the panel position and the row height (review #38); the legacy key keeps
+  // only the window state (range, panel sizes, collapse, selection, scroll).
+  const devicePrefs = usePreferences();
   const [stored] = useState(() => loadPlannerPrefs());
-  const [range, setRange] = useState(() => initialRange ?? stored.range ?? twoMonthRange(today));
-  const [scale, setScale] = useState<'1' | '2'>(() => stored.scale ?? '2');
+  const [scale, setScale] = useState<'1' | '2'>(() => devicePrefs.planner.scale);
+  const [range, setRange] = useState(() => {
+    if (initialRange) return initialRange;
+    if (stored.range && rangeMatchesScale(stored.range, devicePrefs.planner.scale)) return stored.range;
+    return anchoredRange(today, devicePrefs.planner.scale);
+  });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() =>
     stored.selectedTaskId && ws.tasks.some((t) => t.id === stored.selectedTaskId) ? stored.selectedTaskId : null,
   );
   const [panelPosition, setPanelPosition] = useState<PlannerPanelPosition>(
-    () => initialPanelPosition ?? stored.panelPosition ?? 'bottom',
+    () => initialPanelPosition ?? devicePrefs.planner.backlogPanel,
   );
   const [panelSizes, setPanelSizes] = useState<PlannerPanelSizes>(() => ({
     bottom: clampPanelSize('bottom', stored.panelSizes.bottom),
@@ -153,6 +172,7 @@ export function Planner({
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [rangeSelection, setRangeSelection] = useState<{ employeeId: string; startDay: string; endDay: string } | null>(
     null,
   );
@@ -253,6 +273,30 @@ export function Planner({
     }, 0);
     return () => clearTimeout(timer);
   }, [focusTaskId, onFocusHandled, range.end, range.start, ws]);
+
+  // Focus the employee coming from the profile (T26, review #23): highlight the row and scroll it into view.
+  useEffect(() => {
+    if (!focusEmployeeId) return;
+    const timer = setTimeout(() => {
+      setSelectedEmployeeId(focusEmployeeId);
+      let attempts = 0;
+      const scroll = () => {
+        const root = rootRef.current;
+        const target = root?.querySelector<HTMLElement>(`[data-testid="employee-row-${focusEmployeeId}"]`);
+        if (!target) {
+          attempts += 1;
+          if (attempts < 10) setTimeout(scroll, 50);
+          return;
+        }
+        if (typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+      };
+      setTimeout(scroll, 0);
+      onFocusHandled?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [focusEmployeeId, onFocusHandled]);
 
   const handleScroll = () => {
     const scroll = scrollRef.current;
@@ -700,6 +744,8 @@ export function Planner({
     // Keep the month of «today» visible when it is inside the current range.
     const anchor = today >= range.start && today <= range.end ? today : range.start;
     setRange(anchoredRange(anchor, value));
+    const current = loadPreferences();
+    void savePreferences({ planner: { ...current.planner, scale: value } });
   };
 
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -740,7 +786,10 @@ export function Planner({
   };
 
   const togglePanelPosition = () => {
-    setPanelPosition((p) => (p === 'bottom' ? 'side' : 'bottom'));
+    const next: PlannerPanelPosition = panelPosition === 'bottom' ? 'side' : 'bottom';
+    setPanelPosition(next);
+    const current = loadPreferences();
+    void savePreferences({ planner: { ...current.planner, backlogPanel: next } });
   };
 
   const toggleCollapsed = () => setCollapsed((c) => !c);
@@ -793,6 +842,7 @@ export function Planner({
           nameWidth={NAME_W}
           today={today}
           selectedTaskId={selectedTaskId}
+          selectedEmployeeId={selectedEmployeeId}
           onSelectTask={setSelectedTaskId}
           onOpenTask={handleOpenTask}
           readOnly={readOnly}
@@ -801,6 +851,8 @@ export function Planner({
           draggingTaskId={dragSession?.taskId ?? null}
           utilizationByEmployee={utilizationByEmployee}
           rangeSelection={rangeSelection}
+          rowHeight={devicePrefs.planner.rowHeight}
+          workTypeColors={devicePrefs.colors.workTypes}
         />
       </div>
       {dragSession?.error && (
@@ -855,6 +907,7 @@ export function Planner({
       data-testid="planner"
       data-panel-position={panelPosition}
       data-scale={scale}
+      data-row-height={devicePrefs.planner.rowHeight}
       data-range-start={range.start}
       data-range-end={range.end}
     >

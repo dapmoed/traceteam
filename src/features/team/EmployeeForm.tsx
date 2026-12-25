@@ -3,8 +3,9 @@ import { useMemo, useState } from 'react';
 import type { Command, Result } from '../../application/contracts';
 import type { Employee, Workspace } from '../../domain/model';
 import { validateEmployeeName } from '../../domain/directory';
+import type { DispatchOptions } from '../../application/store';
 
-export type DispatchCommand = (command: Command) => Promise<Result<{ rev: number }>>;
+export type DispatchCommand = (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
 
 export interface EmployeeFormProps {
   ws: Workspace;

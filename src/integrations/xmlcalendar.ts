@@ -52,7 +52,8 @@ export interface CalendarDayInput {
 
 export interface CalendarMonthInput {
   month: number;
-  days?: CalendarDayInput[];
+  /** Rich XMLCalendar sample: an array of day objects. */
+  days?: CalendarDayInput[] | string;
 }
 
 export interface XmlCalendarInput {
@@ -93,6 +94,8 @@ export interface CalendarPreview {
   /** The file has no country: the region has to be confirmed before applying. */
   regionConfirmed: boolean;
   issues: string[];
+  /** Issues that cannot be overridden by the region confirmation. */
+  blockingIssues: string[];
   days: ImportedDay[];
   changes: CalendarChange[];
   summary: {
@@ -163,17 +166,25 @@ export function previewCalendar(
   const shortBy = options.shortByMinutes ?? DEFAULT_SHORT_BY;
   const source = options.source ?? 'xmlcalendar.ru';
   const issues: string[] = [];
+  const blockingIssues: string[] = [];
+  const summary = { holidays: 0, daysOff: 0, shortened: 0, workingSaturdays: 0, total: 0 };
+  const issue = (message: string) => {
+    issues.push(message);
+    blockingIssues.push(message);
+  };
   const { value, error } = parseInput(bytes);
   if (!value) {
+    const message = error ?? 'Неизвестный формат календаря';
     return {
       ok: false,
       year,
       region,
       regionConfirmed: false,
-      issues: [error ?? 'Неизвестный формат календаря'],
+      issues: [message],
+      blockingIssues: [message],
       days: [],
       changes: [],
-      summary: { holidays: 0, daysOff: 0, shortened: 0, workingSaturdays: 0, total: 0 },
+      summary,
     };
   }
 
@@ -183,10 +194,10 @@ export function previewCalendar(
   if (fileCountry === '') {
     issues.push('В файле не указан регион: подтвердите, что это календарь России');
   } else if (!regionConfirmed) {
-    issues.push(`Регион файла «${fileCountry}» не совпадает с «${region}»`);
+    issue(`Регион файла «${fileCountry}» не совпадает с «${region}»`);
   }
   if (fileYear !== null && fileYear !== year) {
-    issues.push(`Год файла ${fileYear} не совпадает с выбранным ${year}`);
+    issue(`Год файла ${fileYear} не совпадает с выбранным ${year}`);
   }
 
   const months = value.months ?? [];
@@ -194,32 +205,80 @@ export function previewCalendar(
   const dayEntries: Array<{ day: DateOnly; input: CalendarDayInput }> = [];
   for (const month of months) {
     if (typeof month.month !== 'number' || month.month < 1 || month.month > 12) {
-      issues.push(`Неизвестный месяц ${String(month.month)}`);
+      issue(`Неизвестный месяц ${String(month.month)}`);
       continue;
     }
     if (seenMonths.has(month.month)) {
-      issues.push(`Месяц ${month.month} повторяется`);
+      issue(`Месяц ${month.month} повторяется`);
       continue;
     }
     seenMonths.add(month.month);
+    const limit = daysInMonth(year, month.month);
+    if (typeof month.days === 'string') {
+      // The official XMLCalendar feed lists non-working days as "1,2,3+,9*,...":
+      // "+" is a transferred day off, "*" is a shortened working day. Unknown
+      // markers are reported and never guessed (C6).
+      const marked = new Map<number, string>();
+      const tokens = month.days
+        .split(',')
+        .map((token) => token.trim())
+        .filter((token) => token.length > 0);
+      for (const token of tokens) {
+        const match = /^(\d{1,2})([+*]?)$/.exec(token);
+        if (!match) {
+          issue(`Неизвестный день или маркер календаря: ${month.month}.${token}`);
+          continue;
+        }
+        const number = Number(match[1]);
+        const suffix = match[2];
+        if (!Number.isInteger(number) || number < 1 || number > limit) {
+          issue(`Недопустимое число дня: ${month.month}.${match[1]}`);
+          continue;
+        }
+        if (marked.has(number)) {
+          issue(`День ${month.month}.${number} повторяется`);
+          continue;
+        }
+        marked.set(number, suffix);
+      }
+      for (let number = 1; number <= limit; number++) {
+        const suffix = marked.get(number);
+        const day = `${year}-${pad(month.month)}-${pad(number)}`;
+        if (suffix === undefined) {
+          dayEntries.push({ day, input: { day: number, isWorking: true } });
+        } else if (suffix === '*') {
+          dayEntries.push({ day, input: { day: number, isWorking: true, isShortened: true } });
+        } else if (suffix === '+') {
+          dayEntries.push({
+            day,
+            input: { day: number, isDayOff: true, transfer: { name: 'Перенесённый выходной' } },
+          });
+        } else {
+          dayEntries.push({ day, input: { day: number, isDayOff: true } });
+        }
+      }
+      continue;
+    }
+    if (month.days !== undefined && !Array.isArray(month.days)) {
+      issue(`Неизвестный формат дней месяца ${month.month}`);
+      continue;
+    }
     const days = Array.isArray(month.days) ? month.days : [];
     for (const day of days) {
       const number = typeof day.day === 'number' ? day.day : Number.NaN;
-      const limit = daysInMonth(year, month.month);
       if (!Number.isInteger(number) || number < 1 || number > limit) {
-        issues.push(`Недопустимое число дня: ${month.month}.${String(day.day)}`);
+        issue(`Недопустимое число дня: ${month.month}.${String(day.day)}`);
         continue;
       }
       dayEntries.push({ day: `${year}-${pad(month.month)}-${pad(number)}`, input: day });
     }
   }
   const complete = seenMonths.size === 12 && dayEntries.length >= 365;
-  if (!complete && issues.length === 0) {
-    issues.push('Год неполный: рабочие субботы определить нельзя');
+  if (!complete && blockingIssues.length === 0) {
+    issue('Год неполный: рабочие субботы определить нельзя');
   }
 
   const days: ImportedDay[] = [];
-  const summary = { holidays: 0, daysOff: 0, shortened: 0, workingSaturdays: 0, total: 0 };
   const dayOffDays = new Set<string>();
 
   for (const entry of dayEntries) {
@@ -300,23 +359,26 @@ export function previewCalendar(
         ? { kind: previousImport.kind, minutes: previousImport.minutes, label: previousImport.label }
         : null;
     const marker = day.kind === 'short' ? DAY_MARKERS.short : day.kind === 'holiday' && day.label?.startsWith('Перенесённый') ? TRANSFERRED_MARKER : DAY_MARKERS[day.kind];
+    const previousTransfer = day.kind === 'weekend' && day.label?.startsWith('Перенесённый') ? TRANSFERRED_MARKER : marker;
     changes.push({
       day: day.day,
       kind: day.kind,
       minutes: day.minutes,
       label: day.label,
-      marker,
+      marker: previousTransfer,
       previous,
       manual,
     });
   }
 
+  const ok = blockingIssues.length === 0 && complete && fileYear === year && regionConfirmed;
   return {
-    ok: issues.length === 0 || (regionConfirmed && fileYear === year && complete),
+    ok,
     year,
     region,
     regionConfirmed,
     issues,
+    blockingIssues,
     days,
     changes,
     summary,
@@ -341,4 +403,70 @@ export function importWrites(preview: CalendarPreview, importId: string): Array<
         importDay: day.day,
       },
     }));
+}
+
+/** Approved online source of the Russian production calendar (C6). */
+export const CALENDAR_SOURCE_HOST = 'xmlcalendar.ru';
+
+export function calendarSourceUrl(year: number): string {
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    throw new Error('Некорректный год календаря');
+  }
+  return `https://${CALENDAR_SOURCE_HOST}/data/ru/${year}/calendar.json`;
+}
+
+/** Only the approved host and path /data/ru/{year}/calendar.json are accepted. */
+export function isApprovedCalendarSourceUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== CALENDAR_SOURCE_HOST || url.port !== '') return false;
+  if (url.username || url.password || url.search || url.hash) return false;
+  return /^\/data\/ru\/\d{4}\/calendar\.json$/.test(url.pathname);
+}
+
+export type CalendarSourceResult =
+  | { ok: true; text: string; url: string }
+  | { ok: false; error: string };
+
+export const CALENDAR_SOURCE_UNAVAILABLE = 'Нет доступа к источнику календаря. Загрузите файл локально.';
+
+/** Explicit download of the approved calendar source; never called automatically. */
+export async function fetchCalendarSource(
+  year: number,
+  fetcher: typeof fetch = fetch,
+): Promise<CalendarSourceResult> {
+  let url: string;
+  try {
+    url = calendarSourceUrl(year);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Некорректный год календаря' };
+  }
+  if (!isApprovedCalendarSourceUrl(url)) {
+    return { ok: false, error: 'Источник календаря не относится к утверждённому адресу' };
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  try {
+    const response = await fetcher(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: `Не удалось загрузить календарь: сервер ответил ${response.status}. Загрузите файл локально.`,
+      };
+    }
+    const text = await response.text();
+    return { ok: true, text, url };
+  } catch {
+    return { ok: false, error: CALENDAR_SOURCE_UNAVAILABLE };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

@@ -242,9 +242,18 @@ export function makePhoneDemo(): Workspace {
       scope: 'employee_private' as const,
       subjectId: siderov,
       meetingId: null,
-      body: 'Личная заметка владельца — на телефон не попадает.',
+      body: 'Личная заметка владельца: сильная сторона — сетевые протоколы.',
       createdAt: '2026-12-08T12:30:00.000Z',
       updatedAt: '2026-12-08T12:30:00.000Z',
+    },
+    {
+      id: uuid('000000000953'),
+      scope: 'employee_private' as const,
+      subjectId: siderov,
+      meetingId: null,
+      body: 'Личная заметка владельца: стоит дать задачу на ревью.',
+      createdAt: '2026-12-08T12:40:00.000Z',
+      updatedAt: '2026-12-08T12:40:00.000Z',
     },
   ];
 

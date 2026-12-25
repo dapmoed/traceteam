@@ -5,6 +5,7 @@ import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { Command, Result } from '../../application/contracts';
 import { personView } from '../../application/personView';
 import { analyticsView, hours as hoursText } from '../../application/analytics';
+import { percentText } from '../../domain/capacityReport';
 import { reportFilter } from '../../domain/reportFilter';
 import { EmployeeCalendar } from './EmployeeCalendar';
 import { EmployeeNotes } from './EmployeeNotes';
@@ -49,15 +50,17 @@ export function Profile({ ws, employeeId, range, dispatch, onGoToPlanner }: Prof
     [employeeId, range, ws],
   );
   // The analytics of the profile use the same calculation as the dashboard (T31).
+  // They are calculated only when the tab is open: notes and absences do not
+  // pay for the full report of the employee.
   const analytics = useMemo(
     () =>
-      employeeId
+      tab === 'analytics' && employeeId
         ? analyticsView(
             ws,
             reportFilter({ from: range.start, to: range.end, employeeIds: [employeeId] }),
           )
         : null,
-    [employeeId, range, ws],
+    [tab, employeeId, range, ws],
   );
 
   if (!view) {
@@ -125,7 +128,7 @@ export function Profile({ ws, employeeId, range, dispatch, onGoToPlanner }: Prof
                   style={{ width: `${Math.min(100, view.minutesPercent ?? 0)}%` }}
                 />
               </span>
-              <span data-testid="profile-load-hours-percent">{view.minutesPercent ?? 0}%</span>
+              <span data-testid="profile-load-hours-percent">{percentText(view.minutesPercent)}</span>
             </div>
             <div className="team-load-row">
               <span>По длительности</span>
@@ -138,7 +141,7 @@ export function Profile({ ws, employeeId, range, dispatch, onGoToPlanner }: Prof
                   style={{ width: `${Math.min(100, view.durationPercent ?? 0)}%` }}
                 />
               </span>
-              <span data-testid="profile-load-days-percent">{view.durationPercent ?? 0}%</span>
+              <span data-testid="profile-load-days-percent">{percentText(view.durationPercent)}</span>
             </div>
           </div>
           <div className="team-days">
@@ -278,14 +281,18 @@ export function Profile({ ws, employeeId, range, dispatch, onGoToPlanner }: Prof
             <span data-testid="profile-analytics-hours">
               {hoursText(analytics?.load.minutes ?? 0)} из {hoursText(analytics?.load.availableMin ?? 0)} ч
             </span>
-            <span data-testid="profile-analytics-hours-percent">{analytics?.load.percent ?? 0}%</span>
+            <span data-testid="profile-analytics-hours-percent">
+              {percentText(analytics?.load.percent ?? null)}
+            </span>
           </div>
           <div className="team-load-row">
             <span>Длительность</span>
             <span data-testid="profile-analytics-days">
               {analytics?.load.days ?? 0} из {analytics?.load.availableDays ?? 0} дн.
             </span>
-            <span data-testid="profile-analytics-days-percent">{analytics?.load.dayPercent ?? 0}%</span>
+            <span data-testid="profile-analytics-days-percent">
+              {percentText(analytics?.load.dayPercent ?? null)}
+            </span>
           </div>
           <div className="team-load-row">
             <span>Пик плана</span>

@@ -6,7 +6,7 @@ test.use({ locale: 'ru-RU' });
 
 const calendarFile = resolve(process.cwd(), 'tests/fixtures/calendar/ru-2026.json');
 const EMPTY_PROFILE = '/?profile=empty&today=2026-01-12';
-const VISUALS = resolve(process.cwd(), 'docs/acceptance/visuals');
+
 
 /** Открывает пустой тестовый профиль: ни сотрудников, ни задач. */
 async function openEmptyProfile(page: Page): Promise<void> {
@@ -443,11 +443,36 @@ test('T38 the drag and the input keep the commands at ten employees and a hundre
   await expect(page.getByTestId('register-title-TT-127')).toContainText('(правка)');
 });
 
-test('T38 the visual sheets of the acceptance are taken at 1440 by 900', async ({ page }) => {
+test('T38 the visual sheets of the acceptance are taken at 1440 by 900', async ({ page, browserName }, testInfo) => {
+  const sheet = (name: string) => testInfo.outputPath(`visuals-${browserName}`, name);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByTestId('planner')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '01-planner-panel-bottom.png') });
+
+  // Геометрия и подписи D3–D4 проверяются отдельно от снимков (#55).
+  await expect(page.getByTestId('planner-title')).toHaveText('Ноябрь — декабрь 2026');
+  const plannerGeometry = await page.evaluate(() => {
+    const root = document.querySelector('[data-testid="planner"]') as HTMLElement;
+    const grid = document.querySelector('[data-testid="grid-scroll"]') as HTMLElement;
+    const rows = [...document.querySelectorAll('.employee-row')].map((row) => ({
+      lanes: Number((row as HTMLElement).dataset.lanes),
+      height: row.getBoundingClientRect().height,
+    }));
+    return {
+      overflow: root.scrollWidth - root.clientWidth,
+      rows,
+      gridWidth: grid?.getBoundingClientRect().width ?? 0,
+      gridRight: grid?.getBoundingClientRect().right ?? 0,
+    };
+  });
+  expect(plannerGeometry.overflow).toBeLessThanOrEqual(1);
+  expect(plannerGeometry.rows.length).toBeGreaterThan(0);
+  for (const row of plannerGeometry.rows) {
+    expect(row.height).toBeCloseTo(Math.max(56, row.lanes * 24), 0);
+  }
+  expect(plannerGeometry.gridWidth).toBeGreaterThan(600);
+  expect(plannerGeometry.gridRight).toBeLessThanOrEqual(1440);
+  await page.screenshot({ path: sheet('01-planner-panel-bottom.png') });
 
   // Планировщик при прокрутке и с панелью справа.
   await page.getByTestId('grid-scroll').evaluate((el) => {
@@ -455,50 +480,101 @@ test('T38 the visual sheets of the acceptance are taken at 1440 by 900', async (
     el.scrollTop = 120;
   });
   await page.waitForTimeout(100);
-  await page.screenshot({ path: resolve(VISUALS, '02-planner-scrolled.png') });
+  await page.screenshot({ path: sheet('02-planner-scrolled.png') });
   await page.getByTestId('backlog-position-toggle').click();
   await page.waitForTimeout(100);
-  await page.screenshot({ path: resolve(VISUALS, '03-planner-panel-right.png') });
+  await page.screenshot({ path: sheet('03-planner-panel-right.png') });
 
   // Реестр с панелью и без.
   await page.getByTestId('nav-register').click();
   await expect(page.getByTestId('register-details')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '04-register-with-panel.png') });
+  await expect(page.getByTestId('register-grid')).toHaveAttribute('data-compact', 'false');
+  const registerGeometry = await page.evaluate(() => {
+    const grid = document.querySelector('[data-testid="register-grid"]') as HTMLElement;
+    const row = document.querySelector('.register-data-row') as HTMLElement;
+    const titleCell = document.querySelector('[data-testid="register-title-TT-130"]') as HTMLElement;
+    const actionsCell = document.querySelector(
+      '[data-testid="register-row-TT-130"] [role="gridcell"]:last-child',
+    ) as HTMLElement;
+    const edit = document.querySelector('[data-testid="register-edit-TT-130"]')!.getBoundingClientRect();
+    const remove = document.querySelector('[data-testid="register-delete-TT-130"]')!.getBoundingClientRect();
+    const cell = actionsCell.getBoundingClientRect();
+    const gridRect = grid.getBoundingClientRect();
+    return {
+      rowHeight: row?.getBoundingClientRect().height ?? 0,
+      titleWidth: titleCell?.getBoundingClientRect().width ?? 0,
+      cell: { left: cell.left, right: cell.right, width: cell.width },
+      edit: { left: edit.left, right: edit.right },
+      remove: { left: remove.left, right: remove.right },
+      gridRight: gridRect.right,
+    };
+  });
+  expect(registerGeometry.rowHeight).toBe(27);
+  expect(registerGeometry.titleWidth).toBeGreaterThanOrEqual(180);
+  expect(registerGeometry.cell.width).toBeGreaterThanOrEqual(78);
+  for (const button of [registerGeometry.edit, registerGeometry.remove]) {
+    expect(button.left).toBeGreaterThanOrEqual(registerGeometry.cell.left - 0.5);
+    expect(button.right).toBeLessThanOrEqual(registerGeometry.cell.right + 0.5);
+    expect(button.right).toBeLessThanOrEqual(registerGeometry.gridRight + 0.5);
+  }
+  await page.screenshot({ path: sheet('04-register-with-panel.png') });
   await page.getByTestId('register-panel-toggle').click();
   await expect(page.getByTestId('register-details')).toHaveCount(0);
-  await page.screenshot({ path: resolve(VISUALS, '05-register-without-panel.png') });
+  await page.screenshot({ path: sheet('05-register-without-panel.png') });
 
   // Карточка задачи.
   await page.getByTestId('register-row-TT-127').dblclick();
   await expect(page.getByTestId('task-modal')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '06-task-card.png') });
+  await page.screenshot({ path: sheet('06-task-card.png') });
   await page.getByTestId('task-modal-close').click();
 
   // Профиль сотрудника.
   await page.getByTestId('nav-team').click();
   await expect(page.getByTestId('team-profile')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '07-profile.png') });
+  await page.screenshot({ path: sheet('07-profile.png') });
 
   // Оба этапа встречи.
   await page.getByTestId('nav-daily').click();
   await expect(page.getByTestId('daily-analyst-stage')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '08-daily-stage-1.png') });
+  await page.screenshot({ path: sheet('08-daily-stage-1.png') });
   await page.getByTestId('daily-stage-employee').click();
   await expect(page.getByTestId('daily-employee-stage')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '09-daily-stage-2.png') });
+  await page.screenshot({ path: sheet('09-daily-stage-2.png') });
 
   // Дашборд и настройки.
   await page.getByTestId('nav-analytics').click();
   await expect(page.getByTestId('analytics-screen')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '10-dashboard.png') });
+  await expect(page.getByTestId('analytics-period')).toContainText('7–13 декабря 2026');
+  await expect(page.getByTestId('totals-period')).toContainText('Период: 7–13 декабря 2026');
+  await expect(page.getByTestId('timeline-title')).toContainText('7–13 декабря 2026');
+  const analyticsGeometry = await page.evaluate(() => {
+    const screen = document.querySelector('[data-testid="analytics-screen"]') as HTMLElement;
+    const labels = [...document.querySelectorAll('[data-testid="timeline-x-label"]')].map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width };
+    });
+    return {
+      overflow: screen.scrollWidth - screen.clientWidth,
+      labels,
+      ticks: [...document.querySelectorAll('[data-testid="timeline-tick"]')].map((node) => node.textContent ?? ''),
+    };
+  });
+  expect(analyticsGeometry.overflow).toBeLessThanOrEqual(1);
+  expect(analyticsGeometry.labels.length).toBeGreaterThan(0);
+  for (const label of analyticsGeometry.labels) expect(label.width).toBeGreaterThan(0);
+  for (let i = 1; i < analyticsGeometry.labels.length; i += 1) {
+    expect(analyticsGeometry.labels[i].left).toBeGreaterThanOrEqual(analyticsGeometry.labels[i - 1].right);
+  }
+  expect(analyticsGeometry.ticks[0]).toBe('0');
+  await page.screenshot({ path: sheet('10-dashboard.png') });
   await page.getByTestId('nav-settings').click();
   await expect(page.getByTestId('settings-screen')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '11-settings.png') });
+  await page.screenshot({ path: sheet('11-settings.png') });
 });
 
-test('T38 the phone sheet is taken at 390 by 844', async ({ page }) => {
+test('T38 the phone sheet is taken at 390 by 844', async ({ page, browserName }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?phone=1');
   await expect(page.getByTestId('phone-root')).toBeVisible();
-  await page.screenshot({ path: resolve(VISUALS, '12-phone.png') });
+  await page.screenshot({ path: testInfo.outputPath(`visuals-${browserName}`, '12-phone.png') });
 });

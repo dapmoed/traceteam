@@ -80,6 +80,30 @@ export const DEFAULT_STATUS_COLORS: Record<string, string> = {
   closed: '#603893',
 };
 
+export const DEFAULT_WEEKEND_COLOR = '#DCEAFD';
+export const DEFAULT_HOLIDAY_COLOR = '#FFE0E0';
+
+const DEFAULT_STATUS_FOREGROUND: Record<string, string> = {
+  open: '#111C29',
+  analyst: '#431223',
+  dev: '#082E1B',
+  test: '#392B06',
+  review: '#FFFFFF',
+  paused: '#FFFFFF',
+  closed: '#FFFFFF',
+};
+
+function readableForeground(hex: string): string {
+  const value = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) return '#FFFFFF';
+  const channels = [0, 2, 4].map((offset) => {
+    const s = parseInt(value.slice(offset, offset + 2), 16) / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return luminance > 0.32 ? '#111C29' : '#FFFFFF';
+}
+
 /** The approved values of the first run. */
 export function defaultPreferences(): Preferences {
   return {
@@ -89,8 +113,8 @@ export function defaultPreferences(): Preferences {
     colors: {
       status: { ...DEFAULT_STATUS_COLORS },
       workTypes: {},
-      weekend: '#DCEAFD',
-      holiday: '#FFE0E0',
+      weekend: DEFAULT_WEEKEND_COLOR,
+      holiday: DEFAULT_HOLIDAY_COLOR,
     },
     trash: { retentionDays: 30 },
     backup: { schedule: 'daily', keep: 30, folder: null },
@@ -334,9 +358,25 @@ export function applyPreferences(prefs: Preferences, resolvedTheme: 'light' | 'd
   root.style.colorScheme = resolvedTheme;
   for (const [status, color] of Object.entries(prefs.colors.status)) {
     root.style.setProperty(`--status-${status}-bg`, color);
+    const defaultColor = DEFAULT_STATUS_COLORS[status];
+    const foreground =
+      defaultColor && color.toLowerCase() === defaultColor.toLowerCase()
+        ? (DEFAULT_STATUS_FOREGROUND[status] ?? readableForeground(color))
+        : readableForeground(color);
+    root.style.setProperty(`--status-${status}-fg`, foreground);
   }
-  root.style.setProperty('--day-weekend-bg', prefs.colors.weekend);
-  root.style.setProperty('--day-holiday-bg', prefs.colors.holiday);
+  // The weekend and holiday defaults differ between the light and the dark
+  // theme; an inline override is set only for a color chosen by the user.
+  if (prefs.colors.weekend.toLowerCase() !== DEFAULT_WEEKEND_COLOR.toLowerCase()) {
+    root.style.setProperty('--day-weekend-bg', prefs.colors.weekend);
+  } else {
+    root.style.removeProperty('--day-weekend-bg');
+  }
+  if (prefs.colors.holiday.toLowerCase() !== DEFAULT_HOLIDAY_COLOR.toLowerCase()) {
+    root.style.setProperty('--day-holiday-bg', prefs.colors.holiday);
+  } else {
+    root.style.removeProperty('--day-holiday-bg');
+  }
   for (const [id, color] of Object.entries(prefs.colors.workTypes)) {
     root.style.setProperty(`--worktype-${id}`, color);
   }

@@ -1,12 +1,13 @@
 /** Field drafts and debounced autosave with retry (C4, T08). */
 import type { AppError, Command, FieldEntity, Result } from './contracts';
 import { err, ok } from './contracts';
+import { newOperationId } from './store';
 
 export type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
 /** Minimal write interface needed by autosave (WorkspaceStore matches structurally). */
 export interface AutosaveStore {
-  dispatch(command: Command): Promise<Result<{ rev: number }>>;
+  dispatch(command: Command, options?: { context?: { operationId?: string } }): Promise<Result<{ rev: number }>>;
   idle?(): Promise<void>;
 }
 
@@ -17,6 +18,8 @@ interface Entry {
   field: string;
   value: unknown;
   version: number;
+  /** Stable id of the operation that saves the current value/version. */
+  operationId: string | null;
   state: SaveState;
   error?: AppError;
   timer: ReturnType<typeof setTimeout> | null;
@@ -38,6 +41,8 @@ export interface AutosaveOptions {
   delayMs?: number;
 }
 
+const activeAutosaves = new Set<Autosave>();
+
 export class Autosave {
   private entries = new Map<string, Entry>();
   private listeners = new Set<(draft: DraftView | null) => void>();
@@ -47,6 +52,7 @@ export class Autosave {
   constructor(store: AutosaveStore, options: AutosaveOptions = {}) {
     this.store = store;
     this.delayMs = options.delayMs ?? 400;
+    activeAutosaves.add(this);
   }
 
   private static keyOf(entity: FieldEntity, recordId: string, field: string): string {
@@ -71,7 +77,7 @@ export class Autosave {
     const key = Autosave.keyOf(entity, recordId, field);
     let e = this.entries.get(key);
     if (!e) {
-      e = { key, entity, recordId, field, value: undefined, version: 0, state: 'idle', timer: null, inFlight: false };
+      e = { key, entity, recordId, field, value: undefined, version: 0, operationId: null, state: 'idle', timer: null, inFlight: false };
       this.entries.set(key, e);
     }
     return e;
@@ -85,6 +91,9 @@ export class Autosave {
     }
     e.value = value;
     e.version += 1;
+    // Every new value gets one operationId: retries of this exact value repeat
+    // the same operation instead of creating a second revision.
+    e.operationId = newOperationId();
     e.state = 'pending';
     e.error = undefined;
     this.notify(e);
@@ -110,13 +119,17 @@ export class Autosave {
     }
     const version = e.version;
     const value = e.value;
+    const operationId = e.operationId ?? (e.operationId = newOperationId());
     e.inFlight = true;
     e.state = 'saving';
     e.error = undefined;
     this.notify(e);
     let res: Result<{ rev: number }>;
     try {
-      res = await this.store.dispatch({ type: 'setField', entity: e.entity, id: e.recordId, field: e.field, value });
+      res = await this.store.dispatch(
+        { type: 'setField', entity: e.entity, id: e.recordId, field: e.field, value },
+        { context: { operationId } },
+      );
     } catch {
       res = err({ code: 'DISPATCH_FAILED', message: 'Не удалось выполнить сохранение', retryable: true });
     }
@@ -174,6 +187,9 @@ export class Autosave {
   retry(entity: FieldEntity, recordId: string, field: string): Promise<Result<unknown>> {
     const e = this.entries.get(Autosave.keyOf(entity, recordId, field));
     if (!e) return Promise.resolve(ok(undefined));
+    // A field that is already saved has no failed operation: repeating its
+    // consumed operationId with a fresh ChangeSet would be an OPERATION_CONFLICT.
+    if (e.state === 'idle' || e.state === 'saved') return Promise.resolve(ok(undefined));
     e.state = 'pending';
     e.error = undefined;
     this.notify(e);
@@ -183,6 +199,7 @@ export class Autosave {
   retryKey(key: string): Promise<Result<unknown>> {
     const e = this.entries.get(key);
     if (!e) return Promise.resolve(ok(undefined));
+    if (e.state === 'idle' || e.state === 'saved') return Promise.resolve(ok(undefined));
     e.state = 'pending';
     e.error = undefined;
     this.notify(e);
@@ -228,12 +245,34 @@ export class Autosave {
     return ok(undefined);
   }
 
+  /** Whether any field has an unconfirmed or debounced change. */
+  hasPendingWork(): boolean {
+    return Array.from(this.entries.values()).some(
+      (e) => e.inFlight || e.state === 'pending' || e.state === 'saving',
+    );
+  }
+
   dispose(): void {
     for (const e of this.entries.values()) {
       if (e.timer !== null) clearTimeout(e.timer);
     }
     this.listeners.clear();
+    activeAutosaves.delete(this);
   }
+}
+
+/**
+ * Flush pending debounced drafts of all active screens before an operation
+ * that replaces the database (restore). Entries that already failed are left
+ * as explicit unsaved drafts for the user.
+ */
+export async function flushAutosaves(): Promise<Result<void>> {
+  for (const auto of Array.from(activeAutosaves)) {
+    if (!auto.hasPendingWork()) continue;
+    const res = await auto.flush();
+    if (!res.ok) return res;
+  }
+  return ok(undefined);
 }
 
 export function describeSaveState(state: SaveState, error?: AppError): string {

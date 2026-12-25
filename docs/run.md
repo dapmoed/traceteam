@@ -34,16 +34,28 @@ npx playwright install chromium webkit
 | `npm run check` | `tsc --noEmit` + `eslint .` |
 | `npm run test:unit -- T01` | Vitest по файлам/функциям с ID задачи |
 | `npm run test:e2e -- --grep T01` | Playwright, Chromium и WebKit |
+| `npm run build:e2e` | Тестовая production-сборка стендов в `dist-e2e/` (`vite --mode e2e`) |
+| `npm run e2e:serve` | Сборка `dist-e2e` и `vite preview` на `http://localhost:1420` для e2e |
 | `cargo test --manifest-path src-tauri/Cargo.toml t07` | Rust-тесты задачи (ID в нижнем регистре) |
 | `npm run tauri -- ios init` | Однократная инициализация iOS-проекта (macOS + Xcode) |
 
+Playwright сам запускает `npm run e2e:serve`: тесты идут по production-сборке приложения
+в режиме `--mode e2e` (стенды `?profile=empty`, `?phone=1`, `?analytics=demo`, `?history=3y`
+включены только для dev и e2e-сборки, в обычный `npm run build` они не попадают).
+Тесты распределяются по воркерам целиком (`fullyParallel: true`), по умолчанию используются
+все логические ядра; `E2E_WORKERS=4 npm run test:e2e` ограничивает число воркеров.
+Замер 25.12.2026 (macOS arm64, 8 логических ядер): полный прогон 272 тестов — 1,3–1,4 мин
+вместо 3,2 мин на dev-сервере с прежними настройками; T04 читает геометрию полос одним
+`evaluate`. Если порт 1420 уже занят запущенным `npm run dev`, Playwright переиспользует
+его (тесты пройдут, но медленнее).
+
 ## Идентификатор и подпись
 
-Локальный стенд использует bundle ID `com.example.traceteam` (допустимо только для локального стенда по T01). Перед первой установкой на физический iPhone владелец должен заменить его на собственный bundle ID и настроить подпись в Xcode; без этого iOS-сборка для устройства недоступна.
+Локальный стенд использует bundle ID `com.example.traceteam` (допустимо только для локального стенда по T01). Для проверки на физическом iPhone 25.12.2026 использовалась debug-сборка с этим стендовым идентификатором и личным профилем Apple Development владельца (по его согласию). Перед распространением сборки владелец заменяет bundle ID на собственный и настраивает подпись в Xcode.
 
 ## Данные
 
-Рабочая SQLite хранится в каталоге данных приложения (Tauri app data dir), локальные настройки — отдельно от рабочей БД. В тестах используются только временные каталоги и синтетические записи. Стенд разработки не поставляется в production: `makeDemo` подключается только через dev-точку входа.
+Рабочая SQLite хранится в каталоге данных приложения (Tauri app data dir), локальные настройки — отдельно от рабочей БД. В тестах используются только временные каталоги и синтетические записи. Стенд разработки не поставляется в production: `makeDemo` подключается только в dev-режиме и в отдельной тестовой сборке `--mode e2e` (`dist-e2e/`, только для Playwright).
 
 ### Расположение файлов
 
@@ -65,10 +77,11 @@ macOS: `~/Library/Application Support/com.example.traceteam`, Windows: `%APPDATA
 ## Сопряжение с iPhone (T06)
 
 - Desktop: QR создаётся только по явному запросу (`start_pairing`, срок 120 с, повторный запрос аннулирует прежний код). TLS-сервер слушает локальную сеть с самоподписанным сертификатом `traceteam.local`; в QR передаются адрес, `serverId`, привязка сертификата (SHA-256) и одноразовый секрет. URI не пишется в журнал.
-- iPhone: `pair(qr)` проверяет формат и локальность адреса, доверие к сертификату по привязке до отправки секрета, затем `POST /v1/pair` выдаёт удостоверение устройства. Удостоверение хранится в Keychain (`src-tauri/ios-sync/PairingPlugin.swift`), React получает только `DeviceSummary`.
-- Необходимые разрешения iOS: `NSCameraUsageDescription`, `NSLocalNetworkUsageDescription`, `NSBonjourServices = ["_traceteam._tcp"]`.
+- iPhone: `pair(qr)` проверяет формат и локальность адреса, доверие к сертификату по привязке до отправки секрета, затем `POST /v1/pair` выдаёт удостоверение устройства. Удостоверение хранится в Keychain (`src-tauri/src/sync/phone_client.rs` через `keyring`/Security.framework), React получает только `DeviceSummary`.
+- QR на iPhone сканируется нативным плагином `src-tauri/ios-qr` (AVFoundation, только префикс `traceteam-pair-v1:`, ошибки `CAMERA_DENIED`/`QR_NOT_FOUND`/`CAMERA_UNAVAILABLE`/`QR_SCAN_FAILED`, отмена → `null`); команда `phone_scan_qr`. Ручной ввод кода остаётся доступен.
+- Необходимые разрешения iOS: `NSCameraUsageDescription`, `NSLocalNetworkUsageDescription`, `NSBonjourServices = ["_traceteam._tcp"]` — вынесены в `src-tauri/Info.ios.plist` (iOS) и `src-tauri/Info.plist` (macOS: локальная сеть и Bonjour).
 - Проверено: `cargo test --manifest-path src-tauri/Cargo.toml t06`, `npm run test:unit -- T06`.
-- N на физическом iPhone — BLOCKED: нет устройства и подписи; перед установкой заменить `com.example.traceteam` на собственный bundle ID.
+- N на физическом iPhone — PASS 25.12.2026 (iPhone 16 Pro, iOS 27.2.1): сопряжение по LAN, Keychain-сессия, ревизии 1→2, смена поколения с подтверждением, восстановление сопряжения по новому QR поверх копии. Ограничения: установка `xcrun devicectl device install app` поверх существующего приложения теряет сессию Keychain (лечится повторным сопряжением по QR, копия остаётся); после перезапуска сервиса на компьютере порт меняется (нужен новый QR); наведение камеры на реальный QR не проверялось (payload вводился вручную). Подробности — [acceptance.md §5](acceptance.md).
 
 ## Жизненный цикл соединения (T36)
 
@@ -90,7 +103,7 @@ macOS: `~/Library/Application Support/com.example.traceteam`, Windows: `%APPDATA
 - Сценарий приёмки: `npm run test:unit -- T38` (числа аналитики, истории, снимка встречи и
   файлов экспорта) и `npm run test:e2e -- --grep T38` (тот же сценарий в интерфейсе, Chromium
   и WebKit). Числа выписаны заранее в `tests/fixtures/acceptance.ts` и не пересчитываются в тесте.
-- Снимки 1440 × 900 и 390 × 844 снимаются тестом `e2e/T38.spec.ts` в `docs/acceptance/visuals/`.
+- Снимки 1440 × 900 и 390 × 844 снимаются тестом `e2e/T38.spec.ts` в выходной каталог Playwright (`testInfo.outputPath`, отдельные файлы на браузер). Утверждённые эталоны `docs/acceptance/visuals/` тест не перезаписывает; их обновление выполняется отдельно по согласованию.
 - Восстановление базы меняет идентификатор поколения (§6 спецификации): после восстановления
   снимок телефона считается новым поколением и может быть заменён полностью.
 
@@ -101,10 +114,11 @@ macOS: `~/Library/Application Support/com.example.traceteam`, Windows: `%APPDATA
 ```sh
 env -u npm_config_allow_scripts npm ci     # установка из lock-файлов
 npm run check                               # типы и линтер
-npm run test:unit                           # 44 файла, 358 тестов
-npm run test:e2e                            # 192 прогона (Chromium и WebKit)
+npm run test:unit                           # 52 файла, 449 тестов
+npm run test:e2e                            # 272 прогона (Chromium и WebKit, ~1,6 мин)
 npm run build                               # production-сборка интерфейса
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml  # 124 теста
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
 Порядок важен: сборка сценария Tauri проверяет наличие `dist/`, поэтому `npm run build`
@@ -148,22 +162,87 @@ doesn't exist` — это ожидаемое поведение, а не деф�
 ### Известные ограничения
 
 - Экспорт в Excel доступен только в настольном приложении: в браузере предлагается CSV.
-- Личные заметки сотрудников не попадают в телефон и в экспорт по умолчанию.
+- Личные заметки сотрудников доступны в профиле владельца на сопряжённом iPhone и исключены из общих отчётов, Markdown, CSV, XLSX, истории задач, дейли и диагностических журналов.
 - Телефон не создаёт, не удаляет, не редактирует и не проводит дейли.
 - Синхронизация работает только в локальной сети: облака, аккаунтов и внешнего сервера нет.
+- Адрес и порт сервиса на компьютере назначаются при каждом запуске заново: после остановки и повторного запуска «Синхронизации» телефону с сохранённой сессией нужен новый QR и повторное сопряжение (старая копия при этом остаётся и читается).
+- Установка новой debug-сборки поверх существующей через `xcrun devicectl device install app` делает сохранённую сессию сопряжения в Keychain iPhone недоступной (`NOT_PAIRED`): копия остаётся, приложение показывает «Сопряжение с компьютером потеряно…» и кнопку «Сопрячь с компьютером» — сопрягите телефон заново по новому QR. Обычный перезапуск приложения сессию сохраняет.
 - Идентификатор пакета `com.example.traceteam` — стендовый; перед установкой на
   физический iPhone владелец заменяет его своим и настраивает подпись в Xcode.
 
-### Результаты по ОС (23.12.2026)
+### Результаты по ОС (обновлено 25.12.2026)
 
 | ОС | Сборка | Запуск | Ограничения |
 |---|---|---|---|
-| macOS 27.2.1 | `npm run tauri -- build` — успешно: `TraceTeam.app` (17,56 МиБ) и `TraceTeam_0.1.0_x64.dmg` (5,93 МиБ) в `src-tauri/target/release/bundle` | Приложение стартует, создаёт `traceteam.db` со справочниками (4 роли, 5 типов работ, 5 видов отсутствий) и хранит `dataset_id`/`generation_id` между перезапусками; журнал без ошибок | Пакет собран под x86_64 (по умолчанию инструментария), на Apple Silicon запускается через Rosetta; подпись и нотарификация не выполнялись |
+| macOS 27.2.1 | `npm run tauri -- build -- --target aarch64-apple-darwin --bundles app --ci` — успешно: `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TraceTeam.app` (17,52 МиБ); ранее собранный x86_64-пакет (17,56 МиБ) и DMG (5,93 МиБ) | Изолированная проверка 25.12.2026 (`TraceTeamCheck.app` с подменёнными `HOME`/`CFFIXED_USER_HOME`/`TMPDIR`, синтетические данные; реальный профиль не изменялся): запуск, перезапуск, SQLite, команда/профиль, календарь, задача/планировщик, дейли, Markdown, CSV, XLSX, резервные копии и восстановление со сменой поколения, выбор папок, тема, сопряжение с физическим iPhone по LAN (тестовая запись Keychain macOS удалена после проверки); подробности — [acceptance.md §5](acceptance.md) | Подпись и нотарификация не выполнялись; Jira-ссылка в браузере не открывалась (проверена ветка ошибки и копирование ключа) |
 | Windows | BLOCKED | — | В среде нет Windows Build Tools: сборка и запуск возможны только на машине с Windows |
-| iOS | BLOCKED | — | `tauri ios build` требует Xcode-проекта (`npm run tauri -- ios init`), CocoaPods и подписи; `ios init` в этой среде упирается в установку системных зависимостей через Homebrew и в `pod install`. Физического iPhone нет |
+| iOS Simulator | Debug-сборка под `aarch64-apple-ios-sim` — успешно (`src-tauri/gen/apple/build/arm64-sim/TraceTeam.app`) | Установка и запуск на iPhone 16 Pro и iPhone SE (iOS 27.0): пустой экран, экран сопряжения, чтение локальной копии без сети, разделы, карточка задачи, календарь, темы, поворот | Сетевой обмен и Keychain-сессия не проверялись на симуляторе (проверены на физическом iPhone, см. ниже) |
+| Физический iPhone 16 Pro (iOS 27.2.1) | Debug-архив `aarch64` подписан Apple Development (локальный профиль `LocalProvision`), установлен `xcrun devicectl device install app` | Сопряжение по LAN с изолированным macOS-приложением, Keychain-сессия, получение копии ревизии 1 → 2, смена поколения с подтверждением (ревизия 8), восстановление сопряжения по новому QR поверх копии, нативный QR-сканер (открытие, разрешение камеры, отмена); подробности — [acceptance.md §5](acceptance.md) и [evidence/T37.md](superpowers/plans/evidence/T37.md) | Release-подпись и нотарификация не выполнялись; наведение камеры на реальный QR не проверялось (payload вводился вручную); установка через `devicectl` поверх существующего приложения теряет сессию Keychain; после перезапуска сервиса на компьютере порт меняется и нужен новый QR |
 
-Сборка iOS-проекта не создана в репозитории намеренно: она требует CocoaPods, подписи
-владельца и физического устройства, то есть проверки, которую среда выполнить не может.
+### iOS Simulator (проверено 25.12.2026)
+
+Xcode 27.3 (SDK iphonesimulator 27.3) и установленный runtime iOS 27.0 не совпадают по
+версии, поэтому `tauri ios build --debug --target aarch64-sim --no-sign --ci` в CLI
+2.9.1 отвечает «Xcode Simulator SDK 27.3 is not installed» (проверка cargo-mobile2
+требует runtime не ниже версии SDK). В этой среде сборка выполнена с временной
+локальной обёрткой `xcrun` в `/tmp`, которая отдаёт CLI версию runtime 27.3 только для
+`simctl list runtimes --json`; файлы проекта и lock-файлы не изменялись. Надёжный
+вариант для чистой машины — установить runtime iOS 27.3 через Xcode Components или
+`xcodebuild -downloadPlatform iOS -buildVersion 27.3`, затем собирать без обёртки.
+Прямой `xcodebuild` не подходит: встроенный скрипт `tauri ios xcode-script` ожидает
+`.tauri/cli-options-server.json`, который пишет только запущенный `tauri ios build`.
+
+```sh
+# сборка (с установленным runtime нужной версии — без PATH-обёртки)
+PATH="$HOME/.cargo/bin:$PATH" npx tauri ios build --debug --target aarch64-sim --no-sign --ci
+# установка и запуск на загруженном симуляторе
+xcrun simctl install <UDID> src-tauri/gen/apple/build/arm64-sim/TraceTeam.app
+xcrun simctl launch <UDID> com.example.traceteam
+xcrun simctl io <UDID> screenshot /tmp/shot.png
+# локальная копия для чтения без сети (в контейнере приложения симулятора)
+#   Library/Application Support/com.example.traceteam/phone-copy.json
+```
+
+Каталог `src-tauri/gen/apple` создаётся `npm run tauri -- ios init` и игнорируется git.
+Временный XCUITest-раннер (`/tmp/traceteam-uitest`) в репозиторий не входит; им
+проверены нажатия, поворот и сохранение настроек на симуляторе.
+
+### Физический iPhone (проверено 25.12.2026)
+
+iPhone 16 Pro (iOS 27.2.1), DEBUG-архив с bundle ID `com.example.traceteam` и личным
+профилем Apple Development владельца. Сборка, установка и типовые команды:
+
+```sh
+# debug-архив под устройство (TAURI сам выполняет npm run build)
+PATH="$HOME/.cargo/bin:$PATH" npx tauri ios build --debug --target aarch64 --archive-only
+# установка/обновление, запуск, остановка, снимок экрана
+xcrun devicectl device install app --device <UDID> \
+  src-tauri/gen/apple/build/traceteam_iOS.xcarchive/Products/Applications/TraceTeam.app
+xcrun devicectl device process launch --device <UDID> com.example.traceteam
+xcrun devicectl device capture screenshot --device <UDID> --destination /tmp/shot.png
+# файлы контейнера приложения (копия, конфигурация, метаданные обмена)
+xcrun devicectl device copy from --device <UDID> \
+  --domain-type appDataContainer --domain-identifier com.example.traceteam \
+  --source "Library/Application Support/com.example.traceteam/phone-sync.json" \
+  --destination /tmp/phone-sync.json
+```
+
+Проверено на устройстве (временный XCUITest-раннер `/tmp/traceteam-uitest`, в
+репозиторий не входит): нативный QR-сканер (открытие, разрешение камеры, отмена),
+сопряжение по LAN с изолированным macOS-приложением (payload вводился вручную),
+получение копии ревизии 1 с задачами TT-127/TT-152, обновление до ревизии 2, смена
+поколения с явным подтверждением (ревизия 8), сохранение копии без сети, сообщение о
+потере сопряжения и восстановление по новому QR поверх копии, одиночный тап по
+«Подтвердить новое поколение» без потери. Подробности и найденные дефекты —
+[acceptance.md §5](acceptance.md), [evidence/T37.md](superpowers/plans/evidence/T37.md).
+
+Ограничения проверки: наведение камеры на реальный QR-код не выполнялось; после
+установки через `devicectl` поверх существующего приложения сессия Keychain становится
+недоступной (`NOT_PAIRED`) — приложение предлагает сопрячь телефон заново поверх
+сохранённой копии; после остановки и повторного запуска сервиса на компьютере порт
+меняется и нужен новый QR; после чистой переустановки iOS запрашивает доступ к
+локальной сети (первый запрос сопряжения может вернуть `No route to host`, повтор
+после «Разрешить» успешен).
 
 
 

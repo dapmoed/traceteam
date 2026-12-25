@@ -1,6 +1,7 @@
 /** Settings screen: the twelve sections in the side menu (T33). */
 import { useEffect, useMemo, useState } from 'react';
 import type { Workspace } from '../../domain/model';
+import type { Result } from '../../application/contracts';
 import { loadPreferences, type Preferences } from '../../platform/preferences';
 import type { DispatchCommand } from '../team/EmployeeForm';
 import { Calendar } from './Calendar';
@@ -51,12 +52,17 @@ export interface SettingsProps {
   ws: Workspace;
   dispatch: DispatchCommand;
   now?: string;
+  /** Hooks of the database restore (Desktop); absent in the demonstration stand. */
+  onRestoreBegin?: () => Promise<Result<void>>;
+  onRestoreEnd?: () => Promise<Result<void>>;
 }
 
-export function Settings({ ws, dispatch, now }: SettingsProps) {
+export function Settings({ ws, dispatch, now, onRestoreBegin, onRestoreEnd }: SettingsProps) {
   const [section, setSection] = useState<SettingsSection>('general');
   const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences());
   const dispatchRef = dispatch;
+  // Forms of the previous database generation are remounted from fresh data.
+  const generationKey = ws.generationId;
 
   // The preferences of the device are read once and updated after a change.
   useEffect(() => {
@@ -68,25 +74,35 @@ export function Settings({ ws, dispatch, now }: SettingsProps) {
   const content = useMemo(() => {
     switch (section) {
       case 'general':
-        return <General prefs={prefs} onChanged={setPrefs} />;
+        return <General key={generationKey} prefs={prefs} onChanged={setPrefs} />;
       case 'planner':
-        return <PlannerSettings prefs={prefs} onChanged={setPrefs} />;
+        return <PlannerSettings key={generationKey} prefs={prefs} onChanged={setPrefs} />;
       case 'colors':
-        return <Colors ws={ws} prefs={prefs} onChanged={setPrefs} />;
+        return <Colors key={generationKey} ws={ws} prefs={prefs} onChanged={setPrefs} />;
       case 'calendar':
-        return <Calendar ws={ws} dispatch={dispatchRef} />;
+        return <Calendar key={generationKey} ws={ws} dispatch={dispatchRef} />;
       case 'directories':
-        return <Directories ws={ws} dispatch={dispatchRef} />;
+        return <Directories key={generationKey} ws={ws} dispatch={dispatchRef} />;
       case 'templates':
-        return <Templates ws={ws} dispatch={dispatchRef} />;
+        return <Templates key={generationKey} ws={ws} dispatch={dispatchRef} />;
       case 'jira':
-        return <Jira ws={ws} dispatch={dispatchRef} />;
+        return <Jira key={generationKey} ws={ws} dispatch={dispatchRef} />;
       case 'trash':
-        return <Trash ws={ws} dispatch={dispatchRef} now={now} />;
+        return <Trash key={generationKey} ws={ws} dispatch={dispatchRef} now={now} />;
       case 'extensions':
-        return <Extensions />;
+        return <Extensions key={generationKey} />;
       case 'backup':
-        return <Backup prefs={prefs} onChanged={setPrefs} today={now?.slice(0, 10)} />;
+        // The backup screen keeps its notice after a successful restore, so it
+        // resets its own confirmation state instead of remounting.
+        return (
+          <Backup
+            prefs={prefs}
+            onChanged={setPrefs}
+            today={now?.slice(0, 10)}
+            onRestoreBegin={onRestoreBegin}
+            onRestoreEnd={onRestoreEnd}
+          />
+        );
       case 'sync':
         return <Sync />;
       case 'about':
@@ -98,7 +114,7 @@ export function Settings({ ws, dispatch, now }: SettingsProps) {
           </section>
         );
     }
-  }, [dispatchRef, now, prefs, section, ws]);
+  }, [dispatchRef, generationKey, now, onRestoreBegin, onRestoreEnd, prefs, section, ws]);
 
   return (
     <div className="settings-screen settings-layout" data-testid="settings-screen">

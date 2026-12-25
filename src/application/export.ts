@@ -10,6 +10,7 @@ import type { DateOnly, ID, Workspace } from '../domain/model';
 import { eachDay, formatRu } from '../domain/model';
 import { collectAllocations } from '../domain/allocation';
 import { effectiveCalendar } from '../domain/calendar';
+import { statusesAt } from '../domain/reportState';
 import {
   assigneeOf,
   atomicOf,
@@ -83,15 +84,29 @@ function employeeOf(ws: Workspace, employeeId: ID | null) {
   };
 }
 
-/** Planned minutes of every task of the period. */
+/** Planned minutes of every task of the filtered selection of the period. */
 function minutesByTask(ws: Workspace, filter: ReportFilter): Map<ID, number> {
   const cal = effectiveCalendar(ws);
+  const statuses = statusesAt(ws, filter.to);
   const map = new Map<ID, number>();
-  for (const allocation of collectAllocations(ws, cal)) {
+  for (const allocation of collectAllocations(ws, cal, filter, statuses)) {
     if (allocation.day < filter.from || allocation.day > filter.to) continue;
     map.set(allocation.taskId, (map.get(allocation.taskId) ?? 0) + allocation.minutes);
   }
   return map;
+}
+
+/** Range of a plan: "07.12.2026 — 08.12.2026", a single day or «Нет плана». */
+function planRangeText(start: DateOnly | null, end: DateOnly | null): string {
+  if (!start || !end) return 'Нет плана';
+  if (start === end) return formatRu(start);
+  return `${formatRu(start)} — ${formatRu(end)}`;
+}
+
+/** Shift of the current plan against the initial one in calendar days. */
+function shiftDaysText(shiftDays: number | null): string {
+  if (shiftDays === null) return '—';
+  return `${shiftDays > 0 ? '+' : ''}${shiftDays} дн.`;
 }
 
 /** Sheet of the register: both levels of the selection. */
@@ -224,33 +239,52 @@ function absencesSheet(ws: Workspace, filter: ReportFilter): ExportSheet {
   };
 }
 
-/** Sheet of the planner: the days of the period and the bars of the work. */
-function plannerSheet(ws: Workspace, filter: ReportFilter): ExportSheet {
+/** Sheet of the planner: the days of the period, the bars of the work and the plan-fact. */
+function plannerSheet(ws: Workspace, filter: ReportFilter, view: AnalyticsView): ExportSheet {
   const cal = effectiveCalendar(ws);
+  const statuses = statusesAt(ws, filter.to);
   const days: DateOnly[] = eachDay(filter.from, filter.to);
   const perTask = new Map<ID, Map<DateOnly, number>>();
-  for (const allocation of collectAllocations(ws, cal)) {
+  for (const allocation of collectAllocations(ws, cal, filter, statuses)) {
     if (allocation.day < filter.from || allocation.day > filter.to) continue;
     const map = perTask.get(allocation.taskId) ?? new Map<DateOnly, number>();
     map.set(allocation.day, (map.get(allocation.day) ?? 0) + allocation.minutes);
     perTask.set(allocation.taskId, map);
   }
+  const planFactById = new Map(view.report.planFact.map((row) => [row.taskId, row]));
   const tasks = selectAtomicTasks(ws, filter).filter((task) => perTask.has(task.id));
   const rows = tasks.map((task) => {
     const map = perTask.get(task.id) as Map<DateOnly, number>;
     const total = [...map.values()].reduce((sum, value) => sum + value, 0);
     const bar = '█'.repeat(Math.min(40, Math.round(total / 60)));
+    const fact = planFactById.get(task.id);
     return [
       task.jiraKey ?? '',
       task.title,
       employeeOf(ws, assigneeOf(ws, task.id)).name,
       ...days.map((day) => (map.has(day) ? hoursText(map.get(day) as number) : '')),
       bar,
+      fact ? planRangeText(fact.initialStart, fact.initialEnd) : '—',
+      fact ? planRangeText(fact.currentStart, fact.currentEnd) : '—',
+      fact ? (fact.actualStart ? formatRu(fact.actualStart) : 'Неизвестно') : '—',
+      fact ? (fact.actualClose ? formatRu(fact.actualClose) : '—') : '—',
+      fact ? shiftDaysText(fact.shiftDays) : '—',
     ];
   });
   return {
     name: 'Планировщик',
-    columns: ['Ключ', 'Название', 'Исполнитель', ...days.map((day) => formatRu(day)), 'Полоса'],
+    columns: [
+      'Ключ',
+      'Название',
+      'Исполнитель',
+      ...days.map((day) => formatRu(day)),
+      'Полоса',
+      'Исходный план',
+      'Текущий план',
+      'Фактическое начало',
+      'Фактическое закрытие',
+      'Сдвиг, дн',
+    ],
     rows,
   };
 }
@@ -303,21 +337,6 @@ function analyticsSheet(view: AnalyticsView): ExportSheet {
       '',
     ]);
   }
-  if (view.comparison) {
-    rows.push([
-      'Сравнение',
-      view.comparison.from,
-      view.comparison.to,
-      view.comparison.baseFrom,
-      view.comparison.baseTo,
-      view.comparison.upperMinutesDelta,
-      view.comparison.atomicMinutesDelta,
-      view.comparison.upperMinutesPercent ?? '',
-      view.comparison.atomicMinutesPercent ?? '',
-      '',
-      '',
-    ]);
-  }
   return {
     name: 'Аналитика',
     columns: [
@@ -337,6 +356,35 @@ function analyticsSheet(view: AnalyticsView): ExportSheet {
   };
 }
 
+/** Sheet of the comparison: the difference in hours and percent, «Нет базы» at zero. */
+function comparisonSheet(view: AnalyticsView): ExportSheet {
+  const comparison = view.comparison as NonNullable<AnalyticsView['comparison']>;
+  return {
+    name: 'Сравнение периодов',
+    columns: ['Уровень', 'Текущий с', 'Текущий по', 'База с', 'База по', 'Разница, ч', 'Разница, %'],
+    rows: [
+      [
+        'Верхний уровень',
+        comparison.from,
+        comparison.to,
+        comparison.baseFrom,
+        comparison.baseTo,
+        comparison.upperHoursDelta,
+        comparison.upperMinutesPercent ?? 'Нет базы',
+      ],
+      [
+        'Атомарные задачи',
+        comparison.from,
+        comparison.to,
+        comparison.baseFrom,
+        comparison.baseTo,
+        comparison.atomicHoursDelta,
+        comparison.atomicMinutesPercent ?? 'Нет базы',
+      ],
+    ],
+  };
+}
+
 /**
  * The book of the export: the typed sheets of the current selection. The
  * personal notes of the employees are not part of the book.
@@ -351,8 +399,9 @@ export function buildExport(ws: Workspace, view: AnalyticsView, filter: ReportFi
       workloadSheet(ws, view),
       directorySheet(ws),
       absencesSheet(ws, filter),
-      plannerSheet(ws, filter),
+      plannerSheet(ws, filter, view),
       analyticsSheet(view),
+      ...(view.comparison ? [comparisonSheet(view)] : []),
     ],
   };
 }

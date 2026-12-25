@@ -2,10 +2,12 @@
 import { useMemo, useState } from 'react';
 import type { DateOnly, Workspace } from '../../domain/model';
 import { queryTree, taskFacts } from '../../domain/taskQuery';
-import { analyticsView } from '../../application/analytics';
+import { analyticsView, formatSignedHours } from '../../application/analytics';
+import { percentText } from '../../domain/capacityReport';
 import { reportFilter } from '../../domain/reportFilter';
 import { utilization } from '../../domain/allocation';
 import { effectiveCalendar } from '../../domain/calendar';
+import { selectEmployeePrivateNotes } from '../../application/notes';
 import { formatLastSuccess } from './lastSuccess';
 
 /** The registry of the tasks: the search and the filters, reading only. */
@@ -74,21 +76,27 @@ export function PhoneTeam({ ws, day }: { ws: Workspace; day: DateOnly }) {
       <h3>Команда</h3>
       <ul className="phone-team-list" data-testid="phone-team-list">
         {ws.employees.map((employee) => {
-          const notes = ws.notes.filter(
-            (note) => note.subjectId === employee.id && note.scope === 'employee_private',
-          );
+          const notes = selectEmployeePrivateNotes(ws, employee.id);
           const row = utilizationRows.find((item) => item.employeeId === employee.id);
           return (
             <li key={employee.id} data-testid={`phone-team-${employee.id}`}>
               <span className="phone-team-name">{employee.fullName}</span>
               <span className="muted">
                 {ws.roles.find((role) => role.id === employee.roleId)?.name ?? ''}
-                {row ? ` · загрузка ${row.minutesPercent ?? 0}%` : ''}
+                {row ? ` · загрузка ${percentText(row.minutesPercent)}` : ''}
               </span>
               {notes.length > 0 ? (
-                <span className="phone-team-note" data-testid={`phone-team-note-${employee.id}`}>
-                  {notes[0].body}
-                </span>
+                <ul className="phone-team-notes" data-testid={`phone-team-notes-${employee.id}`}>
+                  {notes.map((note) => (
+                    <li
+                      key={note.id}
+                      className="phone-team-note"
+                      data-testid={`phone-team-note-${employee.id}-${note.id}`}
+                    >
+                      {note.body}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
             </li>
           );
@@ -125,14 +133,14 @@ export function PhoneAnalytics({
       <h3>Аналитика</h3>
       <p data-testid="phone-analytics-load">
         Загрузка: {view.load.minutes} мин · доступно {view.load.availableMin} мин ·{' '}
-        {view.load.percent ?? 0}%
+        {percentText(view.load.percent)}
       </p>
       <p data-testid="phone-analytics-deadlines">
         Соблюдение сроков: {view.deadlines.onTimeCurrent} из {view.deadlines.closedCount}
       </p>
       {view.comparison ? (
         <p data-testid="phone-analytics-comparison">
-          Сравнение с прошлым периодом: {view.comparison.upperMinutesDelta} мин
+          Сравнение с прошлым периодом: {formatSignedHours(view.comparison.upperHoursDelta)} ч
         </p>
       ) : null}
     </section>

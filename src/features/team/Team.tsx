@@ -174,7 +174,7 @@ export function Team({ ws, dispatch, onGoToPlanner }: TeamProps) {
                     <span className="team-list-role">{person.roleName}</span>
                   </span>
                   <span className={person.overload ? 'team-load-percent is-overload' : 'team-load-percent'}>
-                    {person.minutesPercent ?? 0}%
+                    {person.minutesPercent === null ? '—' : `${person.minutesPercent}%`}
                   </span>
                 </button>
               </li>

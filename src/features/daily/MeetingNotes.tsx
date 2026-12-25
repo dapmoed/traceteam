@@ -10,8 +10,6 @@ import {
 
 export interface MeetingNotesProps {
   snapshot: MeetingSnapshot;
-  /** Show the section checkboxes of the export. */
-  editable?: boolean;
 }
 
 const SECTION_LABELS: Array<{ id: keyof Required<MarkdownSections>; label: string }> = [
@@ -24,7 +22,7 @@ const SECTION_LABELS: Array<{ id: keyof Required<MarkdownSections>; label: strin
   { id: 'statistics', label: 'Статистика' },
 ];
 
-export function MeetingNotes({ snapshot, editable = true }: MeetingNotesProps) {
+export function MeetingNotes({ snapshot }: MeetingNotesProps) {
   const [sections, setSections] = useState<Required<MarkdownSections>>({ ...DEFAULT_SECTIONS });
   const [copied, setCopied] = useState(false);
 
@@ -73,34 +71,32 @@ export function MeetingNotes({ snapshot, editable = true }: MeetingNotesProps) {
           <dd data-testid="snapshot-employees">{snapshot.statistics.employees}</dd>
         </div>
       </dl>
-      {editable ? (
-        <div className="meeting-export">
-          {SECTION_LABELS.map((section) => (
-            <label key={section.id} className="register-columns-item">
-              <input
-                type="checkbox"
-                checked={sections[section.id]}
-                data-testid={`snapshot-section-${section.id}`}
-                onChange={(e) =>
-                  setSections((prev) => ({ ...prev, [section.id]: e.target.checked }))
-                }
-              />
-              {section.label}
-            </label>
-          ))}
-          <button type="button" className="btn" data-testid="snapshot-save" onClick={save}>
-            Сохранить .md
-          </button>
-          <button type="button" className="btn" data-testid="snapshot-copy" onClick={copy}>
-            Копировать
-          </button>
-          {copied ? (
-            <span className="muted" data-testid="snapshot-copied">
-              Скопировано
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="meeting-export">
+        {SECTION_LABELS.map((section) => (
+          <label key={section.id} className="register-columns-item">
+            <input
+              type="checkbox"
+              checked={sections[section.id]}
+              data-testid={`snapshot-section-${section.id}`}
+              onChange={(e) =>
+                setSections((prev) => ({ ...prev, [section.id]: e.target.checked }))
+              }
+            />
+            {section.label}
+          </label>
+        ))}
+        <button type="button" className="btn" data-testid="snapshot-save" onClick={save}>
+          Сохранить .md
+        </button>
+        <button type="button" className="btn" data-testid="snapshot-copy" onClick={copy}>
+          Копировать
+        </button>
+        {copied ? (
+          <span className="muted" data-testid="snapshot-copied">
+            Скопировано
+          </span>
+        ) : null}
+      </div>
       <p className="muted">Личные заметки сотрудников в экспорт не попадают.</p>
       <pre className="meeting-markdown" data-testid="snapshot-markdown">
         {markdown}

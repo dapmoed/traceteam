@@ -41,6 +41,16 @@ pub fn validate_calendar_import(year: i64, country: &str, source: &str) -> Resul
     Ok(())
 }
 
+pub fn validate_calendar_week(weekday: i64, minutes: i64) -> Result<(), AppErrorDto> {
+    if !(0..=6).contains(&weekday) {
+        return Err(err("VALIDATION_ERROR", "Некорректный день недели"));
+    }
+    if !(0..=24 * 60).contains(&minutes) {
+        return Err(err("VALIDATION_ERROR", "Некорректная длительность рабочего дня"));
+    }
+    Ok(())
+}
+
 pub fn validate_absence_dates(start: &str, end: &str) -> Result<(), AppErrorDto> {
     if !is_date_only(start) || !is_date_only(end) {
         return Err(err("VALIDATION_ERROR", "Некорректные даты отсутствия"));

@@ -1,6 +1,29 @@
 /** Daily meeting: two stages of one meeting, discussion marks and the second-stage filter (T27). */
-import type { DateOnly, ID, Workspace } from '../domain/model';
-import { buildAgenda, analystIds, type Agenda, type AgendaBlock } from '../domain/agenda';
+import type {
+  Absence,
+  AbsenceType,
+  Atomic,
+  Composite,
+  Cycle,
+  DateOnly,
+  Employee,
+  ID,
+  Instant,
+  Meeting as StoredMeeting,
+  Note,
+  Role,
+  Task,
+  Workspace,
+} from '../domain/model';
+import {
+  buildAgenda,
+  analystIds,
+  closedWithinMeeting,
+  type Agenda,
+  type AgendaBlock,
+  type AgendaParent,
+  type AgendaStandalone,
+} from '../domain/agenda';
 
 export type MeetingStage = 'analyst' | 'employee';
 
@@ -40,24 +63,133 @@ export interface Meeting {
   /** Notes of the meeting (common part). */
   notes: string;
   stage: MeetingStage;
+  /** Exact end of the previous meeting; the boundary for the closed works (review #17). */
+  previousEnd?: Instant | null;
 }
 
 export interface EmployeeItemsOptions {
   hideDiscussed?: boolean;
 }
 
-function currentCycle(ws: Workspace, taskId: ID) {
-  const atomic = ws.atomics.find((a) => a.taskId === taskId);
-  if (!atomic) return null;
-  if (atomic.latestCycleId) {
-    const found = ws.cycles.find((c) => c.id === atomic.latestCycleId);
-    if (found) return found;
-  }
-  return ws.cycles.filter((c) => c.taskId === taskId).sort((a, b) => b.sequence - a.sequence)[0] ?? null;
+/**
+ * Indexes of the second stage (review #53): tasks by their current assignee,
+ * atoms, latest cycles, parents, closure events and directories are collected
+ * once instead of a linear search over all tasks for every employee.
+ */
+export interface MeetingIndex {
+  atomicsByTask: Map<ID, Atomic>;
+  cyclesById: Map<ID, Cycle>;
+  latestCycleByTask: Map<ID, Cycle>;
+  tasksById: Map<ID, Task>;
+  compositesByTask: Map<ID, Composite>;
+  employeesById: Map<ID, Employee>;
+  tasksByEmployee: Map<ID, Task[]>;
+  closureByTask: Map<ID, Instant>;
+  absencesByEmployee: Map<ID, Absence[]>;
+  rolesById: Map<ID, Role>;
+  absenceTypesById: Map<ID, AbsenceType>;
 }
 
-function bounds(ws: Workspace, taskId: ID): { start: DateOnly | null; end: DateOnly | null } {
-  const cycle = currentCycle(ws, taskId);
+export function buildMeetingIndex(ws: Workspace): MeetingIndex {
+  const atomicsByTask = new Map<ID, Atomic>();
+  for (const atomic of ws.atomics) {
+    if (!atomicsByTask.has(atomic.taskId)) atomicsByTask.set(atomic.taskId, atomic);
+  }
+  const cyclesById = new Map<ID, Cycle>();
+  const latestCycleByTask = new Map<ID, Cycle>();
+  for (const cycle of ws.cycles) {
+    if (!cyclesById.has(cycle.id)) cyclesById.set(cycle.id, cycle);
+    const latest = latestCycleByTask.get(cycle.taskId);
+    if (!latest || cycle.sequence > latest.sequence) latestCycleByTask.set(cycle.taskId, cycle);
+  }
+  const tasksById = new Map<ID, Task>();
+  const tasksByEmployee = new Map<ID, Task[]>();
+  for (const task of ws.tasks) {
+    if (!tasksById.has(task.id)) tasksById.set(task.id, task);
+    if (task.kind !== 'atomic' || task.trashGroupId) continue;
+    if (!atomicsByTask.has(task.id)) continue;
+    const employeeId = cycleOfTask(task.id, atomicsByTask, cyclesById, latestCycleByTask)?.employeeId;
+    if (!employeeId) continue;
+    const list = tasksByEmployee.get(employeeId);
+    if (list) list.push(task);
+    else tasksByEmployee.set(employeeId, [task]);
+  }
+  const closureByTask = new Map<ID, Instant>();
+  for (const event of ws.events) {
+    let taskId: ID | null = null;
+    if (event.entityKind === 'atomic' && event.type === 'status_changed') {
+      const after = event.after as { status?: string } | null;
+      if (after?.status === 'closed') taskId = event.entityId;
+    } else if (event.entityKind === 'cycle' && event.type === 'closed') {
+      taskId = cyclesById.get(event.entityId)?.taskId ?? null;
+    }
+    if (!taskId) continue;
+    const latest = closureByTask.get(taskId);
+    if (latest === undefined || event.at > latest) closureByTask.set(taskId, event.at);
+  }
+  const compositesByTask = new Map<ID, Composite>();
+  for (const composite of ws.composites) {
+    if (!compositesByTask.has(composite.taskId)) compositesByTask.set(composite.taskId, composite);
+  }
+  const employeesById = new Map<ID, Employee>();
+  for (const employee of ws.employees) {
+    if (!employeesById.has(employee.id)) employeesById.set(employee.id, employee);
+  }
+  const rolesById = new Map<ID, Role>();
+  for (const role of ws.roles) {
+    if (!rolesById.has(role.id)) rolesById.set(role.id, role);
+  }
+  const absenceTypesById = new Map<ID, AbsenceType>();
+  for (const type of ws.absenceTypes) {
+    if (!absenceTypesById.has(type.id)) absenceTypesById.set(type.id, type);
+  }
+  const absencesByEmployee = new Map<ID, Absence[]>();
+  for (const absence of ws.absences ?? []) {
+    const list = absencesByEmployee.get(absence.employeeId);
+    if (list) list.push(absence);
+    else absencesByEmployee.set(absence.employeeId, [absence]);
+  }
+  return {
+    atomicsByTask,
+    cyclesById,
+    latestCycleByTask,
+    tasksById,
+    compositesByTask,
+    employeesById,
+    tasksByEmployee,
+    closureByTask,
+    absencesByEmployee,
+    rolesById,
+    absenceTypesById,
+  };
+}
+
+function cycleOfTask(
+  taskId: ID,
+  atomicsByTask: Map<ID, Atomic>,
+  cyclesById: Map<ID, Cycle>,
+  latestCycleByTask: Map<ID, Cycle>,
+): Cycle | null {
+  const atomic = atomicsByTask.get(taskId);
+  if (!atomic) return null;
+  if (atomic.latestCycleId) {
+    const found = cyclesById.get(atomic.latestCycleId);
+    if (found) return found;
+  }
+  return latestCycleByTask.get(taskId) ?? null;
+}
+
+function currentCycleFromIndex(index: MeetingIndex, taskId: ID): Cycle | null {
+  const atomic = index.atomicsByTask.get(taskId);
+  if (!atomic) return null;
+  if (atomic.latestCycleId) {
+    const found = index.cyclesById.get(atomic.latestCycleId);
+    if (found) return found;
+  }
+  return index.latestCycleByTask.get(taskId) ?? null;
+}
+
+function boundsOfCycle(cycle: Cycle | null): { start: DateOnly | null; end: DateOnly | null } {
   if (!cycle || cycle.periods.length === 0) return { start: null, end: null };
   const periods = [...cycle.periods].sort((a, b) => (a.start < b.start ? -1 : 1));
   return { start: periods[0].start, end: periods[periods.length - 1].end };
@@ -74,20 +206,40 @@ export function employeeItems(
   employeeId: ID,
   options: EmployeeItemsOptions = {},
 ): MeetingItem[] {
+  return employeeItemsWithIndex(ws, meeting, employeeId, options, buildMeetingIndex(ws));
+}
+
+function employeeItemsWithIndex(
+  ws: Workspace,
+  meeting: Meeting,
+  employeeId: ID,
+  options: EmployeeItemsOptions,
+  index: MeetingIndex,
+): MeetingItem[] {
   const hideDiscussed = options.hideDiscussed ?? false;
   const discussed = new Set(meeting.discussed);
   const items: MeetingItem[] = [];
-  for (const task of ws.tasks) {
-    if (task.kind !== 'atomic' || task.trashGroupId) continue;
-    const atomic = ws.atomics.find((a) => a.taskId === task.id);
+  const employeeName = index.employeesById.get(employeeId)?.fullName ?? null;
+  for (const task of index.tasksByEmployee.get(employeeId) ?? []) {
+    const atomic = index.atomicsByTask.get(task.id);
     if (!atomic) continue;
-    const cycle = currentCycle(ws, task.id);
+    const cycle = currentCycleFromIndex(index, task.id);
     if (cycle?.employeeId !== employeeId) continue;
-    const parent = task.parentId ? ws.tasks.find((t) => t.id === task.parentId) : null;
+    // The second stage applies the same closure interval as the first one (review #17).
+    if (
+      atomic.status === 'closed' &&
+      !closedWithinMeeting(ws, task.id, meeting.date, meeting.previousEnd, {
+        closedAt: index.closureByTask.get(task.id) ?? null,
+        cycle,
+      })
+    ) {
+      continue;
+    }
+    const parent = task.parentId ? (index.tasksById.get(task.parentId) ?? null) : null;
     const discussedParent = Boolean(parent && discussed.has(parent.id));
     const kind: MeetingItem['kind'] = parent ? 'child' : 'standalone';
-    const composite = parent ? ws.composites.find((c) => c.taskId === parent.id) : null;
-    const period = bounds(ws, task.id);
+    const composite = parent ? (index.compositesByTask.get(parent.id) ?? null) : null;
+    const period = boundsOfCycle(cycle);
     const overdue = Boolean(composite?.deadline && composite.deadline < meeting.date && atomic.status !== 'closed');
     items.push({
       taskId: task.id,
@@ -96,7 +248,7 @@ export function employeeItems(
       kind,
       status: atomic.status,
       employeeId,
-      employeeName: ws.employees.find((e) => e.id === employeeId)?.fullName ?? null,
+      employeeName,
       start: period.start,
       end: period.end,
       deadline: composite?.deadline ?? null,
@@ -119,23 +271,24 @@ export function employeeGroups(
   options: EmployeeItemsOptions = {},
 ): EmployeeGroup[] {
   const analysts = new Set(analystIds(ws));
+  const index = buildMeetingIndex(ws);
   const groups: EmployeeGroup[] = [];
   for (const employee of ws.employees) {
     if (employee.archivedAt) continue;
-    const items = employeeItems(ws, meeting, employee.id, options);
-    const absence = (ws.absences ?? [])
-      .filter((a) => a.employeeId === employee.id && a.end >= meeting.date)
+    const items = employeeItemsWithIndex(ws, meeting, employee.id, options, index);
+    const absence = (index.absencesByEmployee.get(employee.id) ?? [])
+      .filter((a) => a.end >= meeting.date)
       .sort((a, b) => a.start.localeCompare(b.start))[0];
     const isAbsent = Boolean(absence);
     if (items.length === 0 && !isAbsent) continue;
-    const role = ws.roles.find((r) => r.id === employee.roleId);
+    const role = index.rolesById.get(employee.roleId);
     groups.push({
       employeeId: employee.id,
       employeeName: employee.fullName,
       roleName: role?.name ?? '—',
       absence: absence
         ? {
-            typeName: ws.absenceTypes.find((t) => t.id === absence.typeId)?.name ?? 'Отсутствие',
+            typeName: index.absenceTypesById.get(absence.typeId)?.name ?? 'Отсутствие',
             start: absence.start,
             end: absence.end,
           }
@@ -167,16 +320,101 @@ export function employeeProgress(groups: EmployeeGroup[]): { done: number; total
   return { done, total, percent: total > 0 ? Math.round((done / total) * 100) : 0 };
 }
 
+/** End of the last finished meeting: the boundary of the next meeting (review #17). */
+export function lastMeetingEnd(ws: Workspace): Instant | null {
+  let latest: Instant | null = null;
+  for (const meeting of ws.meetings) {
+    if (!meeting.endedAt) continue;
+    if (latest === null || meeting.endedAt > latest) latest = meeting.endedAt;
+  }
+  return latest;
+}
+
 /** New meeting of the day; the agenda is built from the current workspace. */
-export function buildMeeting(ws: Workspace, date: DateOnly, previousEnd?: DateOnly | null, id = 'meeting'): Meeting {
+export function buildMeeting(ws: Workspace, date: DateOnly, previousEnd?: Instant | null, id = 'meeting'): Meeting {
   return {
     id,
     date,
-    agenda: buildAgenda(ws, date, previousEnd),
+    agenda: buildAgenda(ws, date, previousEnd ?? null),
     discussed: [],
     notes: '',
     stage: 'analyst',
+    previousEnd: previousEnd ?? null,
   };
+}
+
+/** First-stage rows fixed at the meeting start, in the stored order. */
+export function storedAgendaIds(ws: Workspace, meetingId: ID): ID[] {
+  return ws.agendaItems
+    .filter(
+      (item) => item.meetingId === meetingId && item.stage === 1 && item.subjectKind === 'task',
+    )
+    .sort((a, b) => a.position - b.position)
+    .map((item) => item.subjectId);
+}
+
+/**
+ * Rebuild the first-stage agenda from the fresh workspace (review #19): the order
+ * and the set of rows fixed at the start are preserved, the fields (deadline,
+ * progress, title) are taken from the current data, rows that left the agenda
+ * are skipped and new works are not added.
+ */
+export function refreshMeetingAgenda(ws: Workspace, meeting: Meeting): Meeting {
+  const previousEnd = meeting.previousEnd ?? null;
+  const fresh = buildAgenda(ws, meeting.date, previousEnd);
+  const agenda = refreshAgendaOrder(ws, fresh, storedAgendaIds(ws, meeting.id), meeting.date);
+  return { ...meeting, agenda, previousEnd };
+}
+
+function refreshAgendaOrder(
+  ws: Workspace,
+  fresh: Agenda,
+  order: ID[],
+  date: DateOnly,
+): Agenda {
+  if (order.length === 0) return fresh;
+  const parents = new Map<ID, { leadId: ID | null; parent: AgendaParent }>();
+  const standalone = new Map<ID, { leadId: ID | null; item: AgendaStandalone }>();
+  for (const block of fresh.blocks) {
+    for (const parent of block.parents) parents.set(parent.taskId, { leadId: block.leadId, parent });
+    for (const item of block.standalone) standalone.set(item.taskId, { leadId: block.leadId, item });
+  }
+  const blocks = new Map<ID | null, AgendaBlock>();
+  const blockOf = (leadId: ID | null): AgendaBlock => {
+    const existing = blocks.get(leadId);
+    if (existing) return existing;
+    const source = fresh.blocks.find((block) => block.leadId === leadId);
+    const employee = leadId ? ws.employees.find((e) => e.id === leadId) : null;
+    const created: AgendaBlock = {
+      leadId,
+      leadName: source?.leadName ?? employee?.fullName ?? 'Без аналитика',
+      parents: [],
+      standalone: [],
+    };
+    blocks.set(leadId, created);
+    return created;
+  };
+  for (const taskId of order) {
+    const parentEntry = parents.get(taskId);
+    if (parentEntry) {
+      blockOf(parentEntry.leadId).parents.push(parentEntry.parent);
+      continue;
+    }
+    const standaloneEntry = standalone.get(taskId);
+    if (standaloneEntry) blockOf(standaloneEntry.leadId).standalone.push(standaloneEntry.item);
+  }
+  const freshOrder = new Map<ID | null, number>();
+  fresh.blocks.forEach((block, index) => freshOrder.set(block.leadId, index));
+  const ordered = [...blocks.values()].sort((a, b) => {
+    if (a.leadId === null) return 1;
+    if (b.leadId === null) return -1;
+    const aIndex = freshOrder.get(a.leadId) ?? Number.MAX_SAFE_INTEGER;
+    const bIndex = freshOrder.get(b.leadId) ?? Number.MAX_SAFE_INTEGER;
+    if (aIndex !== bIndex) return aIndex - bIndex;
+    return a.leadName.localeCompare(b.leadName, 'ru');
+  });
+  const count = ordered.reduce((sum, block) => sum + block.parents.length + block.standalone.length, 0);
+  return { today: date, blocks: ordered, count };
 }
 
 /** Mark a top-level task of the first stage as discussed. */
@@ -189,4 +427,58 @@ export function markDiscussed(meeting: Meeting, taskId: ID): Meeting {
 export function agendaBlocks(meeting: Meeting): Array<AgendaBlock & { discussed: Set<ID> }> {
   const discussed = new Set(meeting.discussed);
   return meeting.agenda.blocks.map((block) => ({ ...block, discussed }));
+}
+
+/**
+ * One unfinished meeting at a time (review #14, #16): a finished meeting has an
+ * end time and an immutable snapshot, so it is never resumed as a draft.
+ */
+export function findUnfinishedMeeting(ws: Workspace): StoredMeeting | null {
+  const drafts = ws.meetings.filter(
+    (meeting) =>
+      typeof meeting.id === 'string' &&
+      !meeting.endedAt &&
+      !meeting.finalSnapshotJson,
+  );
+  if (drafts.length === 0) return null;
+  return [...drafts].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+}
+
+/** The first-stage agenda rows fixed when the draft is opened. */
+export function agendaSeeds(agenda: Agenda): Array<{ subjectKind: string; subjectId: ID }> {
+  const seeds: Array<{ subjectKind: string; subjectId: ID }> = [];
+  for (const block of agenda.blocks) {
+    for (const parent of block.parents) seeds.push({ subjectKind: 'task', subjectId: parent.taskId });
+    for (const item of block.standalone) seeds.push({ subjectKind: 'task', subjectId: item.taskId });
+  }
+  return seeds;
+}
+
+/** Discussion marks of the first stage stored for the meeting. */
+export function discussedIds(ws: Workspace, meetingId: ID): ID[] {
+  return ws.agendaItems
+    .filter(
+      (item) =>
+        item.meetingId === meetingId &&
+        item.stage === 1 &&
+        Boolean(item.discussedAt),
+    )
+    .sort((a, b) => a.position - b.position)
+    .map((item) => item.subjectId);
+}
+
+/** The common note of the meeting with its stable id. */
+export function meetingNoteOf(ws: Workspace, meetingId: ID): Note | null {
+  const notes = ws.notes
+    .filter(
+      (note) =>
+        note.scope === 'meeting' &&
+        (note.meetingId === meetingId || note.subjectId === meetingId),
+    )
+    .sort((a, b) => {
+      if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? -1 : 1;
+      if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+      return a.id.localeCompare(b.id);
+    });
+  return notes[notes.length - 1] ?? null;
 }

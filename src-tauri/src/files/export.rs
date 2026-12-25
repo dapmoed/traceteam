@@ -6,6 +6,7 @@
 //! with the rename. A cancelled folder dialog leaves the state unchanged, and
 //! an unavailable folder is reported as an error without any file.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -61,21 +62,31 @@ fn safe_name(name: &str) -> Result<String, AppErrorDto> {
     Ok(trimmed.to_string())
 }
 
-/// Writes a file into the folder: the temporary name is replaced by the final
-/// name only after the write has succeeded.
-fn publish(dir: &Path, name: &str, write: impl FnOnce(&Path) -> Result<(), AppErrorDto>) -> Result<PathBuf, AppErrorDto> {
-    let target = dir.join(name);
-    let temporary = dir.join(format!(".{name}.part"));
-    let result = write(&temporary);
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
+/// A file prepared in the temporary name before the publication.
+struct PreparedFile {
+    name: String,
+    target: PathBuf,
+    temporary: PathBuf,
+    backup: PathBuf,
+}
+
+/// The reference of a cell such as "B3" for the error message.
+fn cell_reference(row: u32, column: u16) -> String {
+    let mut number = column as u32 + 1;
+    let mut letters = String::new();
+    while number > 0 {
+        let remainder = (number - 1) % 26;
+        letters.insert(0, (b'A' + remainder as u8) as char);
+        number = (number - 1) / 26;
     }
-    if let Err(error) = fs::rename(&temporary, &target) {
-        let _ = fs::remove_file(&temporary);
-        return Err(err("EXPORT_WRITE_FAILED", &format!("Не удалось сохранить файл «{name}»: {error}")));
-    }
-    Ok(target)
+    format!("{letters}{}", row + 1)
+}
+
+fn cell_error(sheet: &str, cell: &str, error: impl std::fmt::Display) -> AppErrorDto {
+    err(
+        "EXPORT_WRITE_FAILED",
+        &format!("Не удалось записать ячейку {cell} листа «{sheet}»: {error}"),
+    )
 }
 
 /// Writes the CSV file: UTF-8 with the BOM, the text comes from the application.
@@ -92,30 +103,46 @@ fn write_csv(path: &Path, content: &str) -> Result<(), AppErrorDto> {
 }
 
 /// Writes the Excel file: every cell is written as a text, so the values are
-/// never read as a formula.
+/// never read as a formula. Every result of the library is checked: a cell
+/// that cannot be written fails the whole export.
 fn write_xlsx(path: &Path, sheets: &[ExportSheetDto]) -> Result<(), AppErrorDto> {
     use rust_xlsxwriter::Workbook;
     let mut workbook = Workbook::new();
     for sheet in sheets {
         let worksheet = workbook.add_worksheet();
-        let _ = worksheet.set_name(sanitize_sheet_name(&sheet.name));
+        worksheet.set_name(sanitize_sheet_name(&sheet.name)).map_err(|error| {
+            err(
+                "EXPORT_WRITE_FAILED",
+                &format!("Не удалось задать имя листа «{}»: {error}", sheet.name),
+            )
+        })?;
         for (column, title) in sheet.columns.iter().enumerate() {
-            let _ = worksheet.write_string(0, column as u16, title);
+            let column = column as u16;
+            worksheet
+                .write_string(0, column, title)
+                .map_err(|error| cell_error(&sheet.name, &cell_reference(0, column), error))?;
         }
         for (index, row) in sheet.rows.iter().enumerate() {
             let line = (index + 1) as u32;
             for (column, value) in row.iter().enumerate() {
                 let column = column as u16;
+                let cell = cell_reference(line, column);
                 match value {
                     Some(serde_json::Value::Number(number)) => {
                         if let Some(value) = number.as_f64() {
-                            let _ = worksheet.write_number(line, column, value);
+                            worksheet
+                                .write_number(line, column, value)
+                                .map_err(|error| cell_error(&sheet.name, &cell, error))?;
                         } else {
-                            let _ = worksheet.write_string(line, column, number.to_string());
+                            worksheet
+                                .write_string(line, column, number.to_string())
+                                .map_err(|error| cell_error(&sheet.name, &cell, error))?;
                         }
                     }
                     Some(serde_json::Value::String(text)) => {
-                        let _ = worksheet.write_string(line, column, text);
+                        worksheet
+                            .write_string(line, column, text)
+                            .map_err(|error| cell_error(&sheet.name, &cell, error))?;
                     }
                     _ => {}
                 }
@@ -145,31 +172,124 @@ fn sanitize_sheet_name(name: &str) -> String {
     }
 }
 
+/// Removes the temporary files of the prepared files.
+fn remove_temporaries(prepared: &[PreparedFile]) {
+    for file in prepared {
+        let _ = fs::remove_file(&file.temporary);
+    }
+}
+
+/// Restores the previous files after a failed publication: the new files are
+/// removed and the backups get their names back.
+fn rollback(published: &[&PreparedFile], prepared: &[PreparedFile]) {
+    for file in published.iter().rev() {
+        let _ = fs::remove_file(&file.target);
+        if file.backup.is_file() {
+            let _ = fs::rename(&file.backup, &file.target);
+        }
+    }
+    remove_temporaries(prepared);
+}
+
 /// Writes the files of the export into the folder and returns their paths.
+/// All files are prepared in temporary names first, so an error of any file
+/// leaves the previous set unchanged. The replacement is rolled back when a
+/// file cannot be published.
 pub fn write_export(dir: &Path, files: &[ExportFileDto]) -> Result<Vec<String>, AppErrorDto> {
     if !dir.is_dir() {
         return Err(err("EXPORT_FOLDER_UNAVAILABLE", "Папка недоступна"));
     }
-    let mut written = Vec::new();
+    // Check every name and format before anything is written.
+    let mut names = Vec::new();
+    let mut unique = HashSet::new();
     for file in files {
         let name = safe_name(&file.name)?;
-        match file.format.as_str() {
-            "csv" => {
-                let content = file.content.clone().unwrap_or_default();
-                let path = publish(dir, &name, |target| write_csv(target, &content))?;
-                written.push(path.to_string_lossy().to_string());
-            }
-            "xlsx" => {
-                let sheets = file.sheets.clone().unwrap_or_default();
-                let path = publish(dir, &name, |target| write_xlsx(target, &sheets))?;
-                written.push(path.to_string_lossy().to_string());
-            }
-            other => {
-                return Err(err("EXPORT_FORMAT_UNSUPPORTED", &format!("Неизвестный формат экспорта: {other}")));
-            }
+        if !unique.insert(name.clone()) {
+            return Err(err(
+                "EXPORT_DUPLICATE_NAME",
+                &format!("Файл «{name}» указан в экспорте дважды"),
+            ));
         }
+        if file.format != "csv" && file.format != "xlsx" {
+            return Err(err(
+                "EXPORT_FORMAT_UNSUPPORTED",
+                &format!("Неизвестный формат экспорта: {}", file.format),
+            ));
+        }
+        names.push(name);
     }
-    Ok(written)
+
+    // Prepare every file in its temporary name.
+    let mut prepared: Vec<PreparedFile> = Vec::new();
+    for (file, name) in files.iter().zip(names.iter()) {
+        let target = dir.join(name);
+        let temporary = dir.join(format!(".{name}.part"));
+        let backup = dir.join(format!(".{name}.bak"));
+        let _ = fs::remove_file(&temporary);
+        let result = match file.format.as_str() {
+            "csv" => write_csv(&temporary, file.content.as_deref().unwrap_or_default()),
+            "xlsx" => write_xlsx(&temporary, file.sheets.as_deref().unwrap_or(&[])),
+            _ => unreachable!("the format was checked above"),
+        };
+        if let Err(error) = result {
+            let _ = fs::remove_file(&temporary);
+            remove_temporaries(&prepared);
+            return Err(err(
+                error.code.as_str(),
+                &format!("Файл «{name}» не сохранён: {}. Прежние файлы не изменены", error.message),
+            ));
+        }
+        prepared.push(PreparedFile {
+            name: name.clone(),
+            target,
+            temporary,
+            backup,
+        });
+    }
+
+    // Publish all files: the old files are kept in backups until every file
+    // has been published, so a failure can restore the previous set.
+    let mut published: Vec<&PreparedFile> = Vec::new();
+    for item in &prepared {
+        let mut backed_up = false;
+        if item.target.is_file() {
+            let _ = fs::remove_file(&item.backup);
+            if let Err(error) = fs::rename(&item.target, &item.backup) {
+                rollback(&published, &prepared);
+                return Err(err(
+                    "EXPORT_WRITE_FAILED",
+                    &format!(
+                        "Не удалось сохранить файл «{}»: {error}. Прежние файлы не изменены",
+                        item.name
+                    ),
+                ));
+            }
+            backed_up = true;
+        }
+        if let Err(error) = fs::rename(&item.temporary, &item.target) {
+            if backed_up {
+                let _ = fs::rename(&item.backup, &item.target);
+            }
+            rollback(&published, &prepared);
+            return Err(err(
+                "EXPORT_WRITE_FAILED",
+                &format!(
+                    "Не удалось сохранить файл «{}»: {error}. Прежние файлы не изменены",
+                    item.name
+                ),
+            ));
+        }
+        published.push(item);
+    }
+
+    // The new set is published: the backups are no longer needed.
+    for item in &prepared {
+        let _ = fs::remove_file(&item.backup);
+    }
+    Ok(prepared
+        .iter()
+        .map(|item| item.target.to_string_lossy().to_string())
+        .collect())
 }
 
 /// The folder of the export: the given one or the folder chosen by the user.
@@ -187,27 +307,40 @@ pub fn resolve_folder(folder: Option<String>, picked: Option<PathBuf>) -> Result
 /// The folder of the export: the one given by the user or the one chosen in
 /// the native dialog. On a phone there is no folder dialog, so the folder of
 /// the documents of the application is used.
+///
+/// The native dialog itself runs on the main thread of the window, while
+/// waiting for the user runs on the blocking pool: `blocking_pick_folder`
+/// must not be called on the main thread, otherwise the dialog never answers
+/// (native check: the folder panel opened and ignored every event).
 #[cfg(desktop)]
-fn picked_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
+async fn picked_folder(app: &tauri::AppHandle, title: &str) -> Option<std::path::PathBuf> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog()
-        .file()
-        .set_title(title)
-        .blocking_pick_folder()
-        .and_then(|path| path.into_path().ok())
+    let app = app.clone();
+    let title = title.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title(&title)
+            .blocking_pick_folder()
+            .and_then(|path| path.into_path().ok())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The folder of the export on a phone: the documents of the application.
 #[cfg(not(desktop))]
-fn picked_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
+async fn picked_folder(app: &tauri::AppHandle, _title: &str) -> Option<std::path::PathBuf> {
     use tauri::Manager;
     app.path().document_dir().ok()
 }
 
 /// The files of the export with their paths. The folder is chosen by the user
-/// when it is not given; the cancellation leaves the state unchanged.
+/// when it is not given; the cancellation leaves the state unchanged. Both the
+/// folder dialog and the writing run off the main thread of the window.
 #[tauri::command]
-pub fn export_files(
+pub async fn export_files(
     app: tauri::AppHandle,
     folder: Option<String>,
     files: Vec<ExportFileDto>,
@@ -215,10 +348,12 @@ pub fn export_files(
     let picked = if folder.is_some() {
         None
     } else {
-        picked_folder(&app, "Папка для файлов экспорта")
+        picked_folder(&app, "Папка для файлов экспорта").await
     };
     let dir = resolve_folder(folder, picked)?;
-    write_export(&dir, &files)
+    tauri::async_runtime::spawn_blocking(move || write_export(&dir, &files))
+        .await
+        .unwrap_or_else(|_| Err(err("EXPORT_WRITE_FAILED", "Экспорт не завершён. Повторите действие.")))
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ import type { Workspace } from '../../domain/model';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { hours } from '../../application/analytics';
 import type { AnalyticsView } from '../../application/analytics';
+import { percentText } from '../../domain/capacityReport';
 
 export interface WorkloadProps {
   ws: Workspace;
@@ -45,7 +46,7 @@ export function Workload({ ws, view }: WorkloadProps) {
               className={`an-workload-percent${(load.minutesPercent ?? 0) > 100 ? ' is-overload' : ''}`}
               data-testid={`workload-percent-${load.employeeId}`}
             >
-              {load.minutesPercent ?? 0}%
+              {percentText(load.minutesPercent)}
             </span>
             <span className="an-workload-hours" data-testid={`workload-hours-${load.employeeId}`}>
               {hours(load.allocatedMin)} ч
@@ -59,11 +60,12 @@ export function Workload({ ws, view }: WorkloadProps) {
       <div className="an-workload-total">
         <span>По трудозатратам</span>
         <span data-testid="workload-total-hours">
-          {hours(view.load.minutes)} из {hours(view.load.availableMin)} ч · {view.load.percent ?? 0}%
+          {hours(view.load.minutes)} из {hours(view.load.availableMin)} ч ·{' '}
+          {percentText(view.load.percent)}
         </span>
         <span>По длительности</span>
         <span data-testid="workload-total-days">
-          {view.load.days} из {view.load.availableDays} дн. · {view.load.dayPercent ?? 0}%
+          {view.load.days} из {view.load.availableDays} дн. · {percentText(view.load.dayPercent)}
         </span>
       </div>
     </div>

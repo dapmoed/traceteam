@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
 use traceteam_lib::sync::manifest::sha256_hex;
+use traceteam_lib::sync::pairing::SnapshotData;
 use traceteam_lib::sync::snapshot::{
     build_snapshot, decode_snapshot, encode_snapshot, manifest_of, validate_snapshot, SnapshotV1,
     TrustedSource,
@@ -127,9 +128,17 @@ fn t35_the_private_note_stays_with_the_owner() {
     let conn = make_database(&path);
     let snapshot = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:00:00Z").unwrap();
 
+    // Review #02 (clarified): the owner's paired iPhone receives the current
+    // private notes, so they stay in the snapshot for the owner.
     let notes = snapshot.payload.get("notes").unwrap().as_array().unwrap();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].get("body").unwrap().as_str(), Some("Общая заметка по задаче"));
+    assert_eq!(notes.len(), 2);
+    assert!(notes.iter().any(|note| note.get("body").unwrap().as_str() == Some("Общая заметка по задаче")));
+    let private = notes
+        .iter()
+        .find(|note| note.get("scope").and_then(Value::as_str) == Some("employee_private"))
+        .expect("the owner's private note is available in the snapshot");
+    assert_eq!(private.get("body").unwrap().as_str(), Some("Личная заметка владельца"));
+    assert_eq!(private.get("subjectId").unwrap().as_str(), Some("emp-1"));
 
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
@@ -281,4 +290,349 @@ fn t35_the_compression_is_used_only_when_it_helps_and_the_unpacked_size_is_limit
     assert_eq!(decoded.rev, snapshot.rev);
 
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// B1 (review #02): the owner's private notes stay in the snapshot for the
+/// paired iPhone, while their text never leaks into events, nested records or
+/// serialized fields. The source database itself is not changed.
+mod b1_review {
+    use super::*;
+    use serde_json::json;
+    use traceteam_lib::db::transaction::{apply_changes, ApplyChangesInput, ChangeDto, WriteDto};
+    use traceteam_lib::db::workspace::read_workspace;
+
+    fn notes_database(tag: &str) -> (Connection, PathBuf) {
+        let path = temp_db(tag);
+        let mut conn = Connection::open(&path).unwrap();
+        let options = MigrateOptions::new("2026-12-09");
+        migrate_connection(&mut conn, Some(&path), &options).unwrap();
+        conn.execute(
+            "INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+            rusqlite::params!["emp-1", ROLE_ID, "Сидоров Алексей", "#66C58B"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tasks(id, kind, parent_id, title, description, jira_key, position, created_at, trash_group_id)
+             VALUES ('task-1', 'atomic', NULL, 'Проверка адреса', NULL, 'TT-114', 1, '2026-12-07T09:00:00Z', NULL)",
+            [],
+        )
+        .unwrap();
+        (conn, path)
+    }
+
+    fn note_data(scope: &str, subject_id: &str, body: &str) -> Value {
+        json!({
+            "scope": scope,
+            "subjectId": subject_id,
+            "meetingId": null,
+            "body": body,
+            "createdAt": "2026-12-09T10:00:00Z",
+            "updatedAt": "2026-12-09T10:00:00Z",
+        })
+    }
+
+    fn apply(
+        conn: &mut Connection,
+        operation_id: &str,
+        write: WriteDto,
+        change: ChangeDto,
+        meeting_id: Option<&str>,
+        at: &str,
+    ) {
+        let ws = read_workspace(conn).unwrap();
+        let input = ApplyChangesInput {
+            operation_id: operation_id.to_string(),
+            generation_id: ws.generation_id.clone(),
+            expected_rev: ws.rev,
+            meeting_id: meeting_id.map(|m| m.to_string()),
+            writes: vec![write],
+            changes: vec![change],
+            at: Some(at.to_string()),
+            day: Some("2026-12-09".to_string()),
+        };
+        apply_changes(conn, &input).expect("change is applied");
+    }
+
+    fn create_note(conn: &mut Connection, operation_id: &str, id: &str, scope: &str, subject_id: &str, body: &str, at: &str) {
+        let data = note_data(scope, subject_id, body);
+        apply(
+            conn,
+            operation_id,
+            WriteDto { entity: "note".into(), op: "upsert".into(), id: id.into(), data: Some(data) },
+            ChangeDto {
+                entity_kind: "note".into(),
+                entity_id: id.into(),
+                change_type: "created".into(),
+                before: None,
+                after: Some(json!({ "body": body, "scope": scope, "subjectId": subject_id })),
+                comment: None,
+            },
+            None,
+            at,
+        );
+    }
+
+    fn update_note_body(conn: &mut Connection, operation_id: &str, id: &str, old_body: &str, new_body: &str, comment: Option<&str>, at: &str) {
+        let mut data = note_data("employee_private", "emp-1", new_body);
+        data["createdAt"] = json!("2026-12-09T10:00:00Z");
+        data["updatedAt"] = json!(at);
+        apply(
+            conn,
+            operation_id,
+            WriteDto { entity: "note".into(), op: "upsert".into(), id: id.into(), data: Some(data) },
+            ChangeDto {
+                entity_kind: "note".into(),
+                entity_id: id.into(),
+                change_type: "updated".into(),
+                before: Some(json!({ "body": old_body })),
+                after: Some(json!({ "body": new_body })),
+                comment: comment.map(|c| c.to_string()),
+            },
+            None,
+            at,
+        );
+    }
+
+    fn delete_note(conn: &mut Connection, operation_id: &str, id: &str, body: &str, at: &str) {
+        apply(
+            conn,
+            operation_id,
+            WriteDto { entity: "note".into(), op: "delete".into(), id: id.into(), data: None },
+            ChangeDto {
+                entity_kind: "note".into(),
+                entity_id: id.into(),
+                change_type: "deleted".into(),
+                before: Some(note_data("employee_private", "emp-1", body)),
+                after: None,
+                comment: None,
+            },
+            None,
+            at,
+        );
+    }
+
+    /// Every text of the value, including strings that hold serialized JSON.
+    fn every_text(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => {
+                out.push(text.clone());
+                let trimmed = text.trim();
+                if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                        every_text(&parsed, out);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| every_text(item, out)),
+            Value::Object(map) => map.values().for_each(|item| every_text(item, out)),
+            _ => {}
+        }
+    }
+
+    fn assert_no_text(value: &Value, control: &str, place: &str) {
+        let mut texts = Vec::new();
+        every_text(value, &mut texts);
+        for text in texts {
+            assert!(
+                !text.contains(control),
+                "{place} contains the private control string {control}: {text}"
+            );
+        }
+    }
+
+    fn assert_payload_without_notes_has_no_text(payload: &Value, control: &str) {
+        let mut rest = payload.clone();
+        if let Value::Object(map) = &mut rest {
+            map.remove("notes");
+        }
+        assert_no_text(&rest, control, "the snapshot payload outside the owner's notes");
+        if let Some(notes) = payload.get("notes").and_then(Value::as_array) {
+            for note in notes {
+                if note.get("scope").and_then(Value::as_str) != Some("employee_private") {
+                    assert_no_text(note, control, "a shared note");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn t35_review_b1_two_private_notes_are_available_to_the_owner_and_hidden_from_events() {
+        let (mut conn, path) = notes_database("b1-two-notes");
+        let body_a = "КОНТРОЛЬ-ЛИЧНАЯ-ЗАПИСЬ-ПЕРВАЯ";
+        let body_b = "КОНТРОЛЬ-ЛИЧНАЯ-ЗАПИСЬ-ТРЕТЬЯ";
+        let body_a_changed = "КОНТРОЛЬ-ЛИЧНАЯ-ЗАПИСЬ-ИЗМЕНЕННАЯ";
+        let shared = "КОНТРОЛЬ-ОБЩИЙ-КОММЕНТАРИЙ";
+
+        create_note(&mut conn, "op-a", "note-a", "employee_private", "emp-1", body_a, "2026-12-09T10:00:00Z");
+        create_note(&mut conn, "op-b", "note-b", "employee_private", "emp-1", body_b, "2026-12-09T10:01:00Z");
+        create_note(&mut conn, "op-shared", "note-shared", "task", "task-1", shared, "2026-12-09T10:02:00Z");
+
+        // The first snapshot carries both current private notes for the employee.
+        let first = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:03:00Z").unwrap();
+        let first_notes = first.payload.get("notes").unwrap().as_array().unwrap();
+        let own: Vec<&Value> = first_notes
+            .iter()
+            .filter(|n| n.get("scope").and_then(Value::as_str) == Some("employee_private"))
+            .filter(|n| n.get("subjectId").and_then(Value::as_str) == Some("emp-1"))
+            .collect();
+        assert_eq!(own.len(), 2, "the owner's phone receives both current private notes");
+        let bodies: Vec<&str> = own.iter().filter_map(|n| n.get("body").and_then(Value::as_str)).collect();
+        assert!(bodies.contains(&body_a) && bodies.contains(&body_b), "bodies: {bodies:?}");
+        // The shared task comment stays available.
+        assert!(first_notes.iter().any(|n| n.get("body").and_then(Value::as_str) == Some(shared)));
+        // The private text does not leak into events or other serialized fields.
+        assert_payload_without_notes_has_no_text(&first.payload, body_a);
+        assert_payload_without_notes_has_no_text(&first.payload, body_b);
+        assert_no_text(&first.payload["events"], body_a, "events");
+        assert_no_text(&first.payload["events"], body_b, "events");
+        // The first path (SyncState::new) uses the same allowed content.
+        let first_state = traceteam_lib::sync::pairing::SyncState::new(
+            SnapshotData::from_snapshot(first.clone()),
+            Some(SERVER_ID.to_string()),
+            None,
+        )
+        .unwrap();
+        let served = String::from_utf8(first_state.snapshot_bytes()).unwrap();
+        assert!(served.contains(body_a) && served.contains(body_b), "the paired phone gets the current notes");
+
+        // One note is changed (the event carries only the body, no scope), the other is deleted.
+        update_note_body(&mut conn, "op-a2", "note-a", body_a, body_a_changed, Some(body_a_changed), "2026-12-09T10:04:00Z");
+        delete_note(&mut conn, "op-b2", "note-b", body_b, "2026-12-09T10:05:00Z");
+
+        let second = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:06:00Z").unwrap();
+        let second_notes = second.payload.get("notes").unwrap().as_array().unwrap();
+        let own: Vec<&Value> = second_notes
+            .iter()
+            .filter(|n| n.get("scope").and_then(Value::as_str) == Some("employee_private"))
+            .collect();
+        assert_eq!(own.len(), 1, "after deleting the note only one current private note remains");
+        assert_eq!(own[0].get("id").and_then(Value::as_str), Some("note-a"));
+        assert_eq!(own[0].get("body").and_then(Value::as_str), Some(body_a_changed));
+        assert!(!second_notes.iter().any(|n| n.get("id").and_then(Value::as_str) == Some("note-b")));
+        assert!(second_notes.iter().any(|n| n.get("body").and_then(Value::as_str) == Some(shared)));
+        for control in [body_a, body_a_changed, body_b] {
+            assert_payload_without_notes_has_no_text(&second.payload, control);
+            assert_no_text(&second.payload["events"], control, "events");
+            assert_no_text(&second.payload["meetings"], control, "meetings");
+        }
+
+        // The update of the service serves the refreshed note and no deleted text.
+        first_state.update_snapshot(second.clone());
+        let served = String::from_utf8(first_state.snapshot_bytes()).unwrap();
+        assert!(served.contains(body_a_changed));
+        assert!(!served.contains(body_b), "the deleted private note is not served after the update");
+        assert!(!served.contains(body_a), "the old text of the changed note is not served after the update");
+        // The first snapshot path from the workspace value gives the same allowed content.
+        let from_value = SnapshotData::from_workspace_value(
+            &serde_json::to_value(read_workspace(&conn).unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(from_value.payload, second.payload);
+        assert_no_text(&from_value.payload["events"], body_b, "events of the first path");
+        assert_no_text(&from_value.payload["events"], body_a_changed, "events of the first path");
+
+        // The local history of the owner in the database keeps the original records.
+        let stored_events: Vec<String> = conn
+            .prepare("SELECT COALESCE(before, '') || COALESCE(after, '') || COALESCE(comment, '') FROM events WHERE entity_id IN ('note-a', 'note-b')")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let local = stored_events.join("\n");
+        assert!(local.contains(body_b), "the source database is not rewritten for the snapshot");
+        assert!(local.contains(body_a_changed));
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn t35_review_b1_nested_events_and_serialized_fields_are_cleaned_without_touching_the_database() {
+        let (mut conn, path) = notes_database("b1-nested");
+        let control = "КОНТРОЛЬ-ЛИЧНАЯ-ВЛОЖЕННАЯ";
+        create_note(&mut conn, "op-note", "note-1", "employee_private", "emp-1", control, "2026-12-09T10:00:00Z");
+
+        // An event with a nested body and a comment, as left by the history of a private note.
+        apply(
+            &mut conn,
+            "op-history",
+            WriteDto { entity: "note".into(), op: "upsert".into(), id: "note-1".into(), data: Some(note_data("employee_private", "emp-1", control)) },
+            ChangeDto {
+                entity_kind: "note".into(),
+                entity_id: "note-1".into(),
+                change_type: "updated".into(),
+                before: Some(json!({ "note": { "scope": "employee_private", "body": control } })),
+                after: Some(json!({ "body": control, "scope": "employee_private", "nested": { "body": control } })),
+                comment: Some(control.to_string()),
+            },
+            None,
+            "2026-12-09T10:02:00Z",
+        );
+        // A serialized meeting snapshot that still holds the private text.
+        let serialized = json!({
+            "id": "meeting-1",
+            "comments": [{ "scope": "meeting", "body": control }],
+        })
+        .to_string();
+        apply(
+            &mut conn,
+            "op-meeting",
+            WriteDto {
+                entity: "meeting".into(),
+                op: "upsert".into(),
+                id: "meeting-1".into(),
+                data: Some(json!({
+                    "startedAt": "2026-12-09T09:00:00Z",
+                    "endedAt": "2026-12-09T09:30:00Z",
+                    "previousEnd": null,
+                    "stage": 2,
+                    "cursorId": null,
+                    "notes": "Итоги встречи",
+                    "finalSnapshotJson": serialized,
+                })),
+            },
+            ChangeDto {
+                entity_kind: "meeting".into(),
+                entity_id: "meeting-1".into(),
+                change_type: "finalized".into(),
+                before: None,
+                after: Some(json!({ "id": "meeting-1", "endedAt": "2026-12-09T09:30:00Z" })),
+                comment: None,
+            },
+            None,
+            "2026-12-09T10:03:00Z",
+        );
+
+        let snapshot = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:04:00Z").unwrap();
+        // The private note itself stays for the owner's phone.
+        let notes = snapshot.payload.get("notes").unwrap().as_array().unwrap();
+        assert!(notes.iter().any(|n| n.get("body").and_then(Value::as_str) == Some(control)));
+        // Nothing else in the payload carries the private text.
+        assert_payload_without_notes_has_no_text(&snapshot.payload, control);
+        assert_no_text(&snapshot.payload["events"], control, "events");
+        assert_no_text(&snapshot.payload["meetings"], control, "meetings");
+        // The meeting record stays valid JSON with the redacted placeholder.
+        let meeting_json = snapshot.payload["meetings"][0]["finalSnapshotJson"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(meeting_json).unwrap();
+        assert_no_text(&parsed, control, "serialized meeting snapshot");
+        assert_eq!(parsed["comments"][0]["body"].as_str(), Some("[скрыто]"));
+
+        // The source database is not changed by filtering the snapshot.
+        let raw = read_workspace(&conn).unwrap();
+        let raw_value = serde_json::to_value(&raw).unwrap();
+        assert!(raw_value["events"].to_string().contains(control));
+        assert!(raw_value["meetings"].to_string().contains(control));
+        assert!(raw_value["notes"].to_string().contains(control));
+
+        // The second snapshot path uses the same policy.
+        let from_value = SnapshotData::from_workspace_value(&raw_value).unwrap();
+        assert_payload_without_notes_has_no_text(&from_value.payload, control);
+        assert_no_text(&from_value.payload["events"], control, "events via SnapshotData");
+        assert_no_text(&from_value.payload["meetings"], control, "meetings via SnapshotData");
+        assert!(from_value.payload["notes"].to_string().contains(control));
+        // Both paths give the same allowed content for the same database.
+        assert_eq!(snapshot.payload, from_value.payload);
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }

@@ -73,6 +73,36 @@ async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+test('T19 review the profile link opens the planner, highlights the employee row and scrolls it into view', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.goto('/');
+  await page.getByTestId('nav-team').click();
+  await page.getByTestId('team-list').getByRole('button', { name: /Лебедева/ }).click();
+  await expect(page.getByTestId('profile-name')).toContainText('Лебедева');
+  await page.getByTestId('profile-to-planner').click();
+
+  await expect(page.getByTestId('planner')).toBeVisible();
+  await expect(page.getByTestId('team-screen')).toHaveCount(0);
+  const novikovaId = EMP(9);
+  const row = page.getByTestId(`employee-row-${novikovaId}`);
+  await expect(row).toBeVisible();
+  await expect(row).toHaveClass(/is-selected/);
+  await expect(row).toHaveAttribute('data-selected', 'true');
+
+  // The selected row is scrolled into the visible part of the grid.
+  await expect
+    .poll(async () => {
+      const grid = await page.getByTestId('grid-scroll').boundingBox();
+      const box = await row.boundingBox();
+      if (!grid || !box) return false;
+      const headerH = 54;
+      const top = grid.y + headerH;
+      const bottom = grid.y + grid.height;
+      return box.y >= top - 1 && box.y + box.height <= bottom + 1;
+    })
+    .toBe(true);
+});
+
 test('T19 full dataset: grouped backlog, utilization, labels, tooltip and legend', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');

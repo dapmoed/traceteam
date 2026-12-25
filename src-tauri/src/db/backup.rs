@@ -14,26 +14,62 @@ impl std::fmt::Display for BackupError {
 
 impl std::error::Error for BackupError {}
 
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", path.to_string_lossy()))
+}
+
+fn remove_sidecars(path: &Path) {
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(sidecar_path(path, suffix));
+    }
+}
+
+/// Runs a read-only check on a database file without leaving SQLite sidecars
+/// next to it. SQLite can create `-wal`/`-shm` for a WAL-mode file even when
+/// it is opened read-only; copies are single files, so sidecars created by
+/// the check are removed (pre-existing ones are kept).
+pub(crate) fn with_read_only_no_sidecars<T>(
+    path: &Path,
+    f: impl FnOnce(&Connection) -> Result<T, BackupError>,
+) -> Result<T, BackupError> {
+    let wal = sidecar_path(path, "-wal");
+    let shm = sidecar_path(path, "-shm");
+    let had_wal = wal.exists();
+    let had_shm = shm.exists();
+    let result = (|| -> Result<T, BackupError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| BackupError(format!("Не удалось открыть копию базы: {e}")))?;
+        f(&conn)
+    })();
+    if !had_wal {
+        let _ = std::fs::remove_file(&wal);
+    }
+    if !had_shm {
+        let _ = std::fs::remove_file(&shm);
+    }
+    result
+}
+
 /// Verify integrity and foreign keys of a database file.
 pub fn verify_database_file(path: &Path) -> Result<(), BackupError> {
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| BackupError(format!("Не удалось открыть копию базы: {e}")))?;
-    let integrity: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|e| BackupError(format!("Копия повреждена: проверка целостности не выполнена ({e})")))?;
-    if integrity != "ok" {
-        return Err(BackupError(format!("Копия повреждена: {integrity}")));
-    }
-    let mut stmt = conn
-        .prepare("PRAGMA foreign_key_check")
-        .map_err(|e| BackupError(format!("Ошибка проверки внешних ключей: {e}")))?;
-    let mut rows = stmt
-        .query([])
-        .map_err(|e| BackupError(format!("Ошибка проверки внешних ключей: {e}")))?;
-    if rows.next().map_err(|e| BackupError(e.to_string()))?.is_some() {
-        return Err(BackupError("Копия содержит нарушения внешних ключей".into()));
-    }
-    Ok(())
+    with_read_only_no_sidecars(path, |conn| {
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|e| BackupError(format!("Копия повреждена: проверка целостности не выполнена ({e})")))?;
+        if integrity != "ok" {
+            return Err(BackupError(format!("Копия повреждена: {integrity}")));
+        }
+        let mut stmt = conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(|e| BackupError(format!("Ошибка проверки внешних ключей: {e}")))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| BackupError(format!("Ошибка проверки внешних ключей: {e}")))?;
+        if rows.next().map_err(|e| BackupError(e.to_string()))?.is_some() {
+            return Err(BackupError("Копия содержит нарушения внешних ключей".into()));
+        }
+        Ok(())
+    })
 }
 
 /// Copy a live database with SQLite Online Backup API to a temporary file,
@@ -48,22 +84,49 @@ pub fn backup_database(conn: &Connection, dest: &Path) -> Result<(), BackupError
     if tmp.exists() {
         let _ = std::fs::remove_file(&tmp);
     }
-    {
-        let mut dst = Connection::open(&tmp).map_err(|e| BackupError(format!("Не удалось создать временную копию: {e}")))?;
-        let backup = Backup::new(conn, &mut dst).map_err(|e| BackupError(format!("Не удалось запустить копирование: {e}")))?;
-        backup
-            .run_to_completion(64, Duration::from_millis(1), None)
-            .map_err(|e| BackupError(format!("Копирование прервано: {e}")))?;
+    let result = (|| -> Result<(), BackupError> {
+        {
+            let mut dst = Connection::open(&tmp).map_err(|e| BackupError(format!("Не удалось создать временную копию: {e}")))?;
+            let backup = Backup::new(conn, &mut dst).map_err(|e| BackupError(format!("Не удалось запустить копирование: {e}")))?;
+            backup
+                .run_to_completion(64, Duration::from_millis(1), None)
+                .map_err(|e| BackupError(format!("Копирование прервано: {e}")))?;
+        }
+        verify_database_file(&tmp)?;
+        // Публикация без потери прежней копии: она остаётся на месте, пока новая
+        // не встанет на её место; при ошибке прежняя копия возвращается.
+        let old = parent.join(format!(".{file_name}.old"));
+        if old.exists() {
+            let _ = std::fs::remove_file(&old);
+        }
+        let had_dest = dest.exists();
+        if had_dest {
+            std::fs::rename(dest, &old).map_err(|e| {
+                BackupError(format!("Не удалось заменить копию: {e}"))
+            })?;
+        }
+        if let Err(e) = std::fs::rename(&tmp, dest) {
+            if had_dest {
+                let _ = std::fs::rename(&old, dest);
+            }
+            return Err(BackupError(format!("Не удалось опубликовать копию: {e}")));
+        }
+        if had_dest {
+            let _ = std::fs::remove_file(&old);
+        }
+        Ok(())
+    })();
+    // The temporary file and all sidecars it could have produced are ours;
+    // they must not remain in the folder of the backups on success or failure.
+    let _ = std::fs::remove_file(&tmp);
+    remove_sidecars(&tmp);
+    if result.is_err() {
+        let old = parent.join(format!(".{file_name}.old"));
+        if old.exists() && !dest.exists() {
+            let _ = std::fs::rename(&old, dest);
+        }
     }
-    verify_database_file(&tmp)?;
-    if dest.exists() {
-        std::fs::remove_file(dest).map_err(|e| BackupError(format!("Не удалось заменить копию: {e}")))?;
-    }
-    std::fs::rename(&tmp, dest).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        BackupError(format!("Не удалось опубликовать копию: {e}"))
-    })?;
-    Ok(())
+    result
 }
 
 /// Create a backup before applying pending migrations.
@@ -113,13 +176,18 @@ pub fn manual_file_name(stamp: &str) -> String {
 
 /// The kind of a copy by its name.
 pub fn classify(name: &str) -> Option<BackupKind> {
+    // Только сам файл копии: служебные `-wal`/`-shm` и временные файлы
+    // рядом с ним не являются копиями и не показываются в списке.
+    if !name.ends_with(".db") {
+        return None;
+    }
     if name.starts_with("traceteam-manual-") {
         Some(BackupKind::Manual)
     } else if name.contains("pre-migration") {
         Some(BackupKind::PreMigration)
     } else if name.starts_with("traceteam-safety-") {
         Some(BackupKind::Safety)
-    } else if name.starts_with("traceteam-") && name.ends_with(".db") {
+    } else if name.starts_with("traceteam-") {
         Some(BackupKind::Daily)
     } else {
         None

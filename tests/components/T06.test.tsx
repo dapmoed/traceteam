@@ -90,6 +90,36 @@ describe('T06 pairing UI and bridge', () => {
     expect(sync.startPairing).not.toHaveBeenCalled();
   });
 
+  it('T06 the phone pairs by the manual code without a camera (review #06)', async () => {
+    const sync = makeSync();
+    const onPaired = vi.fn();
+    const onCancel = vi.fn();
+    const scanQr = vi.fn<() => Promise<string | null>>().mockRejectedValue(new Error('Нет доступа к камере'));
+    render(<Pair sync={sync} scanQr={scanQr} phone onPaired={onPaired} onCancel={onCancel} />);
+    fireEvent.click(screen.getByTestId('pair-scan'));
+    await waitFor(() => expect(screen.getByTestId('pair-error')).toHaveTextContent('Нет доступа к камере'));
+    expect(screen.getByTestId('pair-scan')).toHaveTextContent('Повторить сканирование');
+
+    // The path without the camera: the code from the computer is entered manually.
+    fireEvent.click(screen.getByTestId('pair-manual-toggle'));
+    fireEvent.change(screen.getByTestId('pair-manual-input'), { target: { value: 'traceteam-pair-v1:manual' } });
+    fireEvent.click(screen.getByTestId('pair-manual-submit'));
+    await waitFor(() => expect(sync.pair).toHaveBeenCalledWith('traceteam-pair-v1:manual', null));
+    await waitFor(() => expect(onPaired).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('pair-cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('T06 the QR of the computer is an image and not only a string (review #06)', async () => {
+    const sync = makeSync();
+    render(<Pair sync={sync} now={() => clockNowMs} />);
+    fireEvent.click(screen.getByTestId('pair-show-qr'));
+    await waitFor(() => expect(screen.getByTestId('pair-qr-image')).toBeInTheDocument());
+    const image = screen.getByTestId('pair-qr-image');
+    expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(decodeURIComponent(image.getAttribute('src') ?? '')).toContain('<svg');
+  });
+
   it('T06 desktop lists paired devices and revokes one', async () => {
     const listDevices = vi
       .fn<SyncBridge['listDevices']>()

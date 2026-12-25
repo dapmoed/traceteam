@@ -11,7 +11,8 @@ import type {
   SyncBridge,
   SyncStatus,
 } from '../../src/platform/iosSync';
-import { Sync, formatLastSuccess, formatRemaining } from '../../src/features/settings/Sync';
+import { Sync, formatLastSuccess, formatRemaining, formatSnapshotTime } from '../../src/features/settings/Sync';
+import { parseSyncStatus } from '../../src/platform/iosSync';
 
 const NOW = 1_700_000_000_000;
 
@@ -64,6 +65,20 @@ function makeSync(overrides: Partial<SyncBridge> = {}): SyncBridge {
 }
 
 describe('T36 the screen of the sync', () => {
+  it('T36 the demo note is shown on the browser stand and hidden in the native application', async () => {
+    const { unmount } = render(<Sync bridge={makeSync()} />);
+    await waitFor(() => expect(screen.getByTestId('sync-demo-note')).toBeInTheDocument());
+    unmount();
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    try {
+      render(<Sync bridge={makeSync()} />);
+      await waitFor(() => expect(screen.getByTestId('sync-running')).toBeInTheDocument());
+      expect(screen.queryByTestId('sync-demo-note')).toBeNull();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    }
+  });
+
   it('T36 the QR code is shown only on request', async () => {
     const sync = makeSync();
     render(<Sync bridge={sync} />);
@@ -106,6 +121,90 @@ describe('T36 the screen of the sync', () => {
     await waitFor(() => expect(screen.getByTestId('sync-refresh')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('sync-refresh'));
     await waitFor(() => expect(screen.getByTestId('sync-notice')).toHaveTextContent('ревизия 43'));
+  });
+
+  it('T36 the QR is an image and is hidden until it expires (review #06)', async () => {
+    const live = { ...pairingView(), expiresAt: Math.floor(Date.now() / 1000) + 120 };
+    const sync = makeSync({ startPairing: vi.fn(async () => ok(live)) });
+    render(<Sync bridge={sync} />);
+    await waitFor(() => expect(screen.getByTestId('sync-start-pairing')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-start-pairing'));
+    await waitFor(() => expect(screen.getByTestId('sync-qr-image')).toBeInTheDocument());
+    expect(screen.getByTestId('sync-qr-image').getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(screen.getByTestId('sync-qr')).not.toHaveAttribute('hidden');
+    fireEvent.click(screen.getByTestId('sync-hide-pairing'));
+    expect(screen.queryByTestId('sync-pairing')).toBeNull();
+  });
+
+  it('T36 the snapshot time is shown separately from the exchange (review #44)', async () => {
+    const sync = makeSync({
+      status: vi.fn(async () =>
+        ok(statusOf({ lastSuccessAt: 1_700_000_000, snapshotAt: 1_700_000_600 })),
+      ),
+    });
+    render(<Sync bridge={sync} />);
+    await waitFor(() => expect(screen.getByTestId('sync-snapshot-at')).toBeInTheDocument());
+    expect(screen.getByTestId('sync-last-success')).toHaveTextContent('Последний успешный обмен');
+    expect(screen.getByTestId('sync-last-success')).toHaveTextContent('2023');
+    expect(screen.getByTestId('sync-snapshot-at')).toHaveTextContent('Снимок собран');
+    expect(screen.getByTestId('sync-snapshot-at')).toHaveTextContent('2023');
+    expect(screen.getByTestId('sync-snapshot-at')).not.toHaveTextContent('снимок ещё не собран');
+    expect(formatSnapshotTime(null)).toBe('снимок ещё не собран');
+    expect(formatSnapshotTime(undefined)).toBe('снимок ещё не собран');
+    expect(formatSnapshotTime(1_700_000_600)).toContain('2023');
+
+    // The status without the snapshot moment does not pretend that it exists.
+    const parsed = parseSyncStatus({
+      running: true,
+      host: '192.168.1.10',
+      port: 4433,
+      serverId: 'srv-1',
+      serverName: 'traceteam.local',
+      devices: 1,
+      rev: 42,
+      lastSuccessAt: 1_700_000_000,
+      snapshotAt: 1_700_000_600,
+      discoveryAvailable: true,
+    });
+    expect(parsed?.lastSuccessAt).toBe(1_700_000_000);
+    expect(parsed?.snapshotAt).toBe(1_700_000_600);
+    const withoutSnapshot = parseSyncStatus({
+      running: true,
+      host: '192.168.1.10',
+      port: 4433,
+      serverId: 'srv-1',
+      serverName: 'traceteam.local',
+      devices: 1,
+      rev: 42,
+      lastSuccessAt: 1_700_000_000,
+      snapshotAt: null,
+      discoveryAvailable: true,
+    });
+    expect(withoutSnapshot?.snapshotAt).toBeNull();
+  });
+
+  it('T36 the status without a snapshot shows that the snapshot is not built yet', async () => {
+    const sync = makeSync({
+      status: vi.fn(async () => ok(statusOf({ snapshotAt: null }))),
+    });
+    render(<Sync bridge={sync} />);
+    await waitFor(() => expect(screen.getByTestId('sync-snapshot-at')).toBeInTheDocument());
+    expect(screen.getByTestId('sync-snapshot-at')).toHaveTextContent('снимок ещё не собран');
+  });
+
+  it('T36 the error of the manual rebuild is shown without a false success (review #44)', async () => {
+    const sync = makeSync({
+      refresh: vi.fn(async () =>
+        err({ code: 'DB_UNAVAILABLE', message: 'База данных недоступна', retryable: true }),
+      ),
+    });
+    render(<Sync bridge={sync} />);
+    await waitFor(() => expect(screen.getByTestId('sync-refresh')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-refresh'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sync-error')).toHaveTextContent('База данных недоступна'),
+    );
+    expect(screen.queryByTestId('sync-notice')).toBeNull();
   });
 
   it('T36 the empty search shows the repeated pairing instead of an empty list', async () => {

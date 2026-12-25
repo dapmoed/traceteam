@@ -70,7 +70,6 @@ test('T22 edits a title with the keyboard and copies the key', async ({ page }) 
 test('T22 resizes a column and jumps to the planner with the selected work', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRegister(page);
-
   // Column width is dragged by the header handle and survives a restart.
   const handle = page.getByTestId('register-resize-title');
   const before = await page.getByTestId('register-head-title').boundingBox();
@@ -94,4 +93,42 @@ test('T22 resizes a column and jumps to the planner with the selected work', asy
   await expect(page.getByTestId('grid-scroll')).toBeVisible();
   const bar = page.locator('.task-bar[data-task-key="TT-127"]').first();
   await expect(bar).toHaveClass(/selected/);
+});
+
+test('T22 review keeps the title editor on a validation error and clears the optional Jira key', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRegister(page);
+  await expect(page.getByTestId('register-footer-saved')).toHaveText('Нет несохранённых изменений');
+
+  // Invalid title: the editor stays with the entered text and the reason is shown.
+  await page.getByTestId('register-edit-TT-130').click();
+  const titleInput = page.getByTestId('register-title-input');
+  await expect(titleInput).toBeVisible();
+  await titleInput.fill('   ');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('register-notice')).toContainText('Название не может быть пустым');
+  await expect(titleInput).toBeVisible();
+  await expect(titleInput).toHaveValue('   ');
+  await expect(page.getByTestId('register-footer-saved')).toContainText('Название не может быть пустым');
+
+  // A valid value closes the editor only after the save is confirmed.
+  await titleInput.fill('Работа после ошибки');
+  await page.keyboard.press('Enter');
+  await expect(titleInput).toHaveCount(0);
+  await expect(page.getByTestId('register-title-TT-130')).toContainText('Работа после ошибки');
+  await expect(page.getByTestId('register-footer-saved')).toHaveText('Изменения сохранены');
+
+  // Clearing the optional Jira key is saved as an empty key.
+  const row = page.getByTestId('register-row-TT-130');
+  await row.locator('.register-key').dblclick();
+  const keyInput = page.getByTestId('register-key-input');
+  await expect(keyInput).toHaveValue('TT-130');
+  await keyInput.fill('');
+  await page.keyboard.press('Enter');
+  await expect(keyInput).toHaveCount(0);
+  await expect(page.getByTestId('register-row-TT-130')).toHaveCount(0);
+  const renamed = page.locator('.register-data-row', { hasText: 'Работа после ошибки' });
+  await expect(renamed).toBeVisible();
+  await expect(renamed.locator('.register-key')).toHaveText('');
+  await expect(page.getByTestId('register-footer-saved')).toHaveText('Изменения сохранены');
 });

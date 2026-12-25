@@ -2,7 +2,7 @@
 import type { Context, DateOnly, ID, Instant, Workspace } from '../domain/model';
 import { formatRu } from '../domain/model';
 import { buildAgenda } from '../domain/agenda';
-import { employeeGroups, type Meeting } from './meeting';
+import { employeeGroups, refreshMeetingAgenda, type Meeting } from './meeting';
 
 export interface SnapshotTask {
   taskId: ID;
@@ -80,8 +80,10 @@ export interface FinalizeInput {
   discussed?: ID[];
   /** Common notes of the meeting. */
   notes?: string;
-  /** Start of the meeting interval: only the changes of the meeting are included. */
+  /** Start of the meeting interval: kept for compatibility; changes are selected by meetingId. */
   startedAt?: Instant;
+  /** End of the previous meeting: the boundary of the closed works (review #17). */
+  previousEnd?: Instant | null;
 }
 
 function statusLabel(status: string): string {
@@ -105,16 +107,20 @@ export function finalizeMeeting(
   input: FinalizeInput = {},
 ): MeetingSnapshot {
   const date = ctx.today;
-  const agenda = buildAgenda(ws, date, null);
+  const stored = ws.meetings.find((m) => m.id === id);
+  const previousEnd = input.previousEnd !== undefined ? input.previousEnd : (stored?.previousEnd ?? null);
   const discussed = new Set(input.discussed ?? []);
-  const meeting: Meeting = {
+  const base: Meeting = {
     id,
     date,
-    agenda,
+    agenda: buildAgenda(ws, date, previousEnd),
     discussed: [...discussed],
     notes: input.notes ?? '',
     stage: 'employee',
+    previousEnd,
   };
+  const meeting = refreshMeetingAgenda(ws, base);
+  const agenda = meeting.agenda;
   const groups = employeeGroups(ws, meeting, { hideDiscussed: false });
 
   const analystStage: SnapshotBlock[] = agenda.blocks.map((block) => ({
@@ -177,10 +183,15 @@ export function finalizeMeeting(
     })),
   }));
 
-  // Comments of the meeting and of the discussed tasks; private notes stay private.
+  // Only the comments of this meeting: common notes of the meeting and task
+  // comments written during it; private notes and old task comments stay out (review #18).
   const comments: SnapshotComment[] = ws.notes
     .filter((note) => note.scope !== 'employee_private')
-    .filter((note) => note.scope === 'meeting' || discussed.has(note.subjectId))
+    .filter((note) => {
+      if (note.meetingId === id) return true;
+      // Legacy common notes without a meetingId belong to the meeting named by subjectId.
+      return note.scope === 'meeting' && note.meetingId === null && note.subjectId === id;
+    })
     .map((note) => ({
       scope: note.scope,
       subjectId: note.subjectId,
@@ -188,9 +199,9 @@ export function finalizeMeeting(
       createdAt: note.createdAt,
     }));
 
+  // Changes are attributed strictly by meetingId; no time or empty-id fallback (review #18).
   const changes: SnapshotChange[] = ws.events
-    .filter((event) => (input.startedAt ? event.at >= input.startedAt : true))
-    .filter((event) => event.meetingId === null || event.meetingId === id)
+    .filter((event) => event.meetingId === id)
     .map((event) => ({
       entityKind: event.entityKind,
       entityId: event.entityId,

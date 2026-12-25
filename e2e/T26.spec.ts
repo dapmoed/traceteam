@@ -82,6 +82,115 @@ test('T26 the profile tabs show tasks, absences, notes and analytics', async ({ 
   await expect(page.getByTestId('profile-analytics-peak')).not.toBeEmpty();
 });
 
+test('T26 review note drafts and edits belong to their employee', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTeam(page);
+  await itemByName(page, 'Волкова').click();
+  await page.getByTestId('profile-tab-notes').click();
+
+  // A draft of Volkova is not moved to Ivanov.
+  await page.getByTestId('employee-note-input').fill('ЧЕРНОВИК-ВОЛКОВОЙ');
+  await page.getByTestId('employee-note-date').fill('2026-12-09');
+  await page.getByTestId('employee-note-time').fill('09:00');
+  await itemByName(page, 'Иванов').click();
+  await expect(page.getByTestId('employee-note-input')).toHaveValue('');
+  await expect(page.getByTestId('employee-note-date')).toHaveValue('');
+  await page.getByTestId('employee-note-save').click();
+  await expect(page.getByTestId('employee-note-error')).toContainText('пустой');
+  await expect(page.getByTestId('employee-notes')).not.toContainText('ЧЕРНОВИК-ВОЛКОВОЙ');
+
+  // Returning to Volkova restores her draft and saves the note for her.
+  await itemByName(page, 'Волкова').click();
+  await expect(page.getByTestId('employee-note-input')).toHaveValue('ЧЕРНОВИК-ВОЛКОВОЙ');
+  await expect(page.getByTestId('employee-note-date')).toHaveValue('2026-12-09');
+  await expect(page.getByTestId('employee-note-time')).toHaveValue('09:00');
+  await page.getByTestId('employee-note-save').click();
+  await expect(page.getByTestId('employee-notes')).toContainText('ЧЕРНОВИК-ВОЛКОВОЙ');
+
+  // Editing keeps the same note id and never leaks to another employee.
+  const item = page.getByTestId('employee-notes').locator('.employee-notes-list li', {
+    hasText: 'ЧЕРНОВИК-ВОЛКОВОЙ',
+  });
+  const itemTestId = await item.getAttribute('data-testid');
+  expect(itemTestId).toMatch(/^employee-note-/);
+  const noteId = itemTestId!.replace('employee-note-', '');
+  await page.getByTestId(`employee-note-edit-${noteId}`).click();
+  await expect(page.getByTestId('employee-note-edit-input')).toHaveValue('ЧЕРНОВИК-ВОЛКОВОЙ');
+  await page.getByTestId('employee-note-edit-input').fill('ИСПРАВЛЕНО-ВОЛКОВОЙ');
+  await page.getByTestId('employee-note-edit-save').click();
+  await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('ИСПРАВЛЕНО-ВОЛКОВОЙ');
+  await expect(page.getByTestId(`employee-note-${noteId}`)).not.toContainText('ЧЕРНОВИК-ВОЛКОВОЙ');
+
+  await itemByName(page, 'Иванов').click();
+  await expect(page.getByTestId('employee-notes')).not.toContainText('ИСПРАВЛЕНО-ВОЛКОВОЙ');
+  await itemByName(page, 'Волкова').click();
+  await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('ИСПРАВЛЕНО-ВОЛКОВОЙ');
+});
+
+test.describe('T26 review notes in Asia/Yekaterinburg', () => {
+  test.use({ timezoneId: 'Asia/Yekaterinburg' });
+
+  test('T26 review local time, search and editing keep the note id', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openTeam(page);
+    await itemByName(page, 'Иванов').click();
+    await page.getByTestId('profile-tab-notes').click();
+
+    await page.getByTestId('employee-note-input').fill('Заметка про SSO');
+    await page.getByTestId('employee-note-date').fill('2026-12-09');
+    await page.getByTestId('employee-note-time').fill('09:00');
+    await page.getByTestId('employee-note-save').click();
+    await expect(page.getByTestId('employee-notes')).toContainText('Заметка про SSO');
+
+    const first = page.getByTestId('employee-notes').locator('.employee-notes-list li', {
+      hasText: 'Заметка про SSO',
+    });
+    const firstTestId = await first.getAttribute('data-testid');
+    const noteId = firstTestId!.replace('employee-note-', '');
+    // 09:00 entered in Yekaterinburg stays 09:00 (stored as 04:00 UTC).
+    await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('09:00');
+    await expect(page.getByTestId(`employee-note-${noteId}`)).not.toContainText('14:00');
+
+    await page.getByTestId('employee-note-input').fill('Заметка про отпуск');
+    await page.getByTestId('employee-note-date').fill('2026-12-10');
+    await page.getByTestId('employee-note-time').fill('11:30');
+    await page.getByTestId('employee-note-save').click();
+    await expect(page.getByTestId('employee-notes')).toContainText('Заметка про отпуск');
+
+    // Search filters the notes of the selected employee.
+    await page.getByTestId('employee-note-search').fill('SSO');
+    await expect(page.getByTestId(`employee-note-${noteId}`)).toBeVisible();
+    await expect(page.getByTestId('employee-notes')).not.toContainText('Заметка про отпуск');
+    await page.getByTestId('employee-note-search').fill('нет такого текста');
+    await expect(page.getByTestId('employee-notes-empty')).toContainText('Ничего не найдено');
+    await page.getByTestId('employee-note-search').fill('SSO');
+
+    // Editing keeps the same id and the entered local time.
+    await page.getByTestId(`employee-note-edit-${noteId}`).click();
+    await expect(page.getByTestId('employee-note-edit-input')).toHaveValue('Заметка про SSO');
+    await page.getByTestId('employee-note-edit-input').fill('Заметка про SSO исправлена');
+    await page.getByTestId('employee-note-edit-save').click();
+    await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('Заметка про SSO исправлена');
+    await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('09:00');
+    const testIds = await page
+      .getByTestId('employee-notes')
+      .locator('.employee-notes-list li')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')));
+    expect(testIds).toEqual([`employee-note-${noteId}`]);
+
+    await page.getByTestId('employee-note-search').fill('');
+    await expect(page.getByTestId('employee-notes')).toContainText('Заметка про отпуск');
+
+    // The second note is deleted; the edited one keeps its id and text.
+    const second = page.getByTestId('employee-notes').locator('.employee-notes-list li', {
+      hasText: 'Заметка про отпуск',
+    });
+    await second.getByRole('button', { name: 'Удалить заметку' }).click();
+    await expect(page.getByTestId('employee-notes')).not.toContainText('Заметка про отпуск');
+    await expect(page.getByTestId(`employee-note-${noteId}`)).toContainText('Заметка про SSO исправлена');
+  });
+});
+
 test('T26 a private note is visible only for its employee', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openTeam(page);

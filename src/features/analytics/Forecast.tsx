@@ -1,7 +1,9 @@
 /** Nearest free windows and the comparison of the periods (T31). */
+import { useState } from 'react';
 import type { Workspace } from '../../domain/model';
+import type { ReportAvailability } from '../../domain/statistics';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
-import { hours } from '../../application/analytics';
+import { formatSignedHours, formatSignedPercent, hours } from '../../application/analytics';
 import type { AnalyticsView } from '../../application/analytics';
 
 export interface ForecastProps {
@@ -9,23 +11,74 @@ export interface ForecastProps {
   view: AnalyticsView;
 }
 
+interface ForecastGroup {
+  /** First day of the interval, the stable key of the group. */
+  day: string;
+  items: ReportAvailability[];
+  freeMin: number;
+  selectionFreeMin: number;
+}
+
+function isNextDay(previous: string, next: string): boolean {
+  const a = Date.parse(`${previous}T00:00:00Z`);
+  const b = Date.parse(`${next}T00:00:00Z`);
+  return !Number.isNaN(a) && !Number.isNaN(b) && b - a === 86_400_000;
+}
+
+/**
+ * Consecutive free days of an employee become one interval. A weekend, an
+ * absence or a fully occupied day breaks the interval, so a collapsed group
+ * never stands for a non-working day and its first day is always a free one.
+ */
+function groupWindows(items: ReportAvailability[]): ForecastGroup[] {
+  const sorted = [...items].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  const groups: ForecastGroup[] = [];
+  for (const item of sorted) {
+    const last = groups[groups.length - 1];
+    if (last) {
+      const previous = last.items[last.items.length - 1];
+      if (isNextDay(previous.day, item.day)) {
+        last.items.push(item);
+        last.freeMin += item.freeMin;
+        last.selectionFreeMin += item.selectionFreeMin;
+        continue;
+      }
+    }
+    groups.push({
+      day: item.day,
+      items: [item],
+      freeMin: item.freeMin,
+      selectionFreeMin: item.selectionFreeMin,
+    });
+  }
+  return groups;
+}
+
 export function Forecast({ ws, view }: ForecastProps) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const nameOf = (employeeId: string) =>
     ws.employees.find((e) => e.id === employeeId)?.fullName ?? employeeId;
-  const windows = new Map<string, typeof view.report.availability>();
+  const windows = new Map<string, ReportAvailability[]>();
   for (const item of view.report.availability) {
     const list = windows.get(item.employeeId) ?? [];
     list.push(item);
     windows.set(item.employeeId, list);
   }
   const rows = [...windows.entries()]
-    .map(([employeeId, items]) => ({
-      employeeId,
-      items: [...items].sort((a, b) => (a.day < b.day ? -1 : 1)),
-      freeMin: items.reduce((sum, i) => sum + i.freeMin, 0),
-    }))
+    .map(([employeeId, items]) => {
+      const groups = groupWindows(items);
+      return {
+        employeeId,
+        groups,
+        freeMin: groups.reduce((sum, group) => sum + group.freeMin, 0),
+      };
+    })
     .sort((a, b) => b.freeMin - a.freeMin);
   const comparison = view.comparison;
+
+  const toggle = (key: string) => {
+    setExpanded((previous) => ({ ...previous, [key]: !previous[key] }));
+  };
 
   return (
     <div className="an-forecast" data-testid="analytics-forecast">
@@ -45,16 +98,70 @@ export function Forecast({ ws, view }: ForecastProps) {
             >
               <span className="an-forecast-name">{nameOf(row.employeeId)}</span>
               <span className="an-forecast-days">
-                {row.items.map((item) => (
-                  <span
-                    key={item.day}
-                    className="an-forecast-day"
-                    data-day={item.day}
-                    data-testid={`forecast-day-${item.day}-${row.employeeId}`}
-                  >
-                    {formatRu(item.day)} · {hours(item.freeMin)} ч
-                  </span>
-                ))}
+                {row.groups.map((group) => {
+                  const key = `${row.employeeId}|${group.day}`;
+                  if (group.items.length === 1) {
+                    const item = group.items[0];
+                    return (
+                      <span
+                        key={key}
+                        className="an-forecast-day"
+                        data-day={item.day}
+                        data-free-min={item.freeMin}
+                        data-selection-free-min={item.selectionFreeMin}
+                        data-testid={`forecast-day-${item.day}-${row.employeeId}`}
+                      >
+                        {formatRu(item.day)} · {hours(item.freeMin)} ч
+                        {item.selectionFreeMin !== item.freeMin
+                          ? ` · по выборке ${hours(item.selectionFreeMin)} ч`
+                          : ''}
+                      </span>
+                    );
+                  }
+                  const first = group.items[0];
+                  const last = group.items[group.items.length - 1];
+                  const open = expanded[key] === true;
+                  return (
+                    <span key={key} className="an-forecast-interval">
+                      <button
+                        type="button"
+                        className="an-forecast-group"
+                        aria-expanded={open}
+                        data-testid={`forecast-group-${first.day}-${row.employeeId}`}
+                        data-day={first.day}
+                        data-end-day={last.day}
+                        data-days={group.items.length}
+                        data-free-min={group.freeMin}
+                        data-selection-free-min={group.selectionFreeMin}
+                        onClick={() => toggle(key)}
+                      >
+                        {formatRu(first.day)} — {formatRu(last.day)} · {hours(group.freeMin)} ч
+                        {group.selectionFreeMin !== group.freeMin
+                          ? ` · по выборке ${hours(group.selectionFreeMin)} ч`
+                          : ''}
+                      </button>
+                      {open ? (
+                        <span className="an-forecast-details">
+                          {group.items.map((item) => (
+                            <span
+                              key={item.day}
+                              className="an-forecast-day"
+                              data-day={item.day}
+                              data-free-min={item.freeMin}
+                              data-selection-free-min={item.selectionFreeMin}
+                              data-testid={`forecast-day-${item.day}-${row.employeeId}`}
+                            >
+                              {formatRu(item.day)} · {hours(item.freeMin)} ч
+                              {item.selectionFreeMin !== item.freeMin
+                                ? ` · по выборке ${hours(item.selectionFreeMin)} ч`
+                                : ''}
+                            </span>
+                          ))}
+                        </span>
+                      ) : null}
+                    </span>
+                  );
+                })}
               </span>
             </li>
           ))}
@@ -67,15 +174,16 @@ export function Forecast({ ws, view }: ForecastProps) {
           </h3>
           <ul className="an-comparison-list">
             <li data-testid="comparison-upper">
-              Верхний уровень: {signed(comparison.upperMinutesDelta)} ч
-              {comparison.upperMinutesPercent === null ? ' · нет базы' : ` · ${signed(comparison.upperMinutesPercent)} %`}
+              Верхний уровень: {formatSignedHours(comparison.upperHoursDelta)} ч ·{' '}
+              {formatSignedPercent(comparison.upperMinutesPercent)}
             </li>
             <li data-testid="comparison-atomic">
-              Атомарные задачи: {signed(comparison.atomicMinutesDelta)} ч
-              {comparison.atomicMinutesPercent === null ? ' · нет базы' : ` · ${signed(comparison.atomicMinutesPercent)} %`}
+              Атомарные задачи: {formatSignedHours(comparison.atomicHoursDelta)} ч ·{' '}
+              {formatSignedPercent(comparison.atomicMinutesPercent)}
             </li>
             <li data-testid="comparison-tasks">
-              Задач: {signed(comparison.upperTasksDelta)} верхнего уровня, {signed(comparison.atomicTasksDelta)} атомарных
+              Задач: {signed(comparison.upperTasksDelta)} верхнего уровня,{' '}
+              {signed(comparison.atomicTasksDelta)} атомарных
             </li>
           </ul>
         </div>

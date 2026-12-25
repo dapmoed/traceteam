@@ -9,6 +9,8 @@ export interface FakeAdapterHooks {
   delay?: (call: number) => number;
   failApply?: (call: number, input: ChangeSet) => { code: string; message: string; retryable?: boolean } | null;
   failRead?: (call: number) => { code: string; message: string } | null;
+  /** Simulates a lost response after the change was committed (C4 retry). */
+  loseResponse?: (call: number, input: ChangeSet) => { code: string; message: string; retryable?: boolean } | null;
 }
 
 export function applyWritesToWorkspace(ws: Workspace, input: ChangeSet): Workspace {
@@ -190,12 +192,24 @@ export function applyWritesToWorkspace(ws: Workspace, input: ChangeSet): Workspa
         break;
       }
       case 'calendar_day': {
-        if (d.layer === 'import') next.calendar.imports[d.day as string] = d as never;
-        else next.calendar.overrides[d.day as string] = d as never;
+        const day = ((d.day as string) ?? w.id) as string;
+        const layer = (d.layer as string) ?? 'override';
+        if (w.op === 'delete') {
+          if (layer === 'import') delete next.calendar.imports[day];
+          else delete next.calendar.overrides[day];
+        } else if (layer === 'import') next.calendar.imports[day] = { ...(d as object), day } as never;
+        else next.calendar.overrides[day] = { ...(d as object), day } as never;
         break;
       }
       case 'calendar_import': {
         if (!next.calendarImports.some((x) => (x as unknown as { id: string }).id === w.id)) next.calendarImports.push(d as never);
+        break;
+      }
+      case 'calendar_weekly': {
+        const weekday = Number(d.weekday ?? w.id);
+        if (Number.isInteger(weekday) && weekday >= 0 && weekday < 7) {
+          next.calendar.weeklyMinutes[weekday] = Number(d.minutes ?? 0);
+        }
         break;
       }
       case 'schedule_conflict': {
@@ -238,6 +252,7 @@ export function createFakeAdapter(initial: Workspace, hooks: FakeAdapterHooks = 
   let applyCall = 0;
   let readCall = 0;
   const calls: ChangeSet[] = [];
+  const operations = new Map<string, { generationId: string; digest: string; result: ApplyChangesResult }>();
   const adapter: WorkspaceAdapter & { calls: ChangeSet[]; ws: () => Workspace } = {
     calls,
     ws: () => ws,
@@ -251,12 +266,27 @@ export function createFakeAdapter(initial: Workspace, hooks: FakeAdapterHooks = 
       applyCall++;
       const delay = hooks.delay?.(applyCall) ?? 0;
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      const digest = JSON.stringify(input);
+      const known = operations.get(input.operationId);
+      if (known) {
+        if (known.generationId !== input.generationId) {
+          return err({ code: 'GENERATION_MISMATCH', message: 'Поколение данных изменилось', retryable: true });
+        }
+        if (known.digest !== digest) {
+          return err({ code: 'OPERATION_CONFLICT', message: 'Идентификатор операции уже использован с другим содержимым' });
+        }
+        return ok({ ...known.result });
+      }
       const fail = hooks.failApply?.(applyCall, input);
       if (fail) return err(fail);
       if (input.expectedRev !== ws.rev) return err({ code: 'STALE_REVISION', message: 'Данные изменились', retryable: true });
       ws = applyWritesToWorkspace(ws, input);
+      const result: ApplyChangesResult = { operationId: input.operationId, generationId: ws.generationId, rev: ws.rev };
+      operations.set(input.operationId, { generationId: input.generationId, digest, result });
       calls.push(input);
-      return ok({ operationId: input.operationId, generationId: ws.generationId, rev: ws.rev });
+      const lost = hooks.loseResponse?.(applyCall, input);
+      if (lost) return err(lost);
+      return ok(result);
     },
   };
   return adapter;

@@ -199,6 +199,51 @@ describe('T38 сквозной сценарий', () => {
     }
   });
 
+  it('T38 12 января: 240 минут и 1 день в отчёте', async () => {
+    const run = await runAcceptanceScenario();
+    const filter = reportFilter({ from: '2026-01-12', to: '2026-01-12' });
+    const view = analyticsView(run.ws, filter);
+    expect(view.report.atomic).toEqual({ tasks: 1, minutes: 240, workDays: 1 });
+    expect(view.report.upper).toEqual({ tasks: 1, minutes: 240, workDays: 1 });
+    expect(view.load.minutes).toBe(240);
+    expect(view.load.days).toBe(1);
+  });
+
+  it('T38 15 января: 480 минут и 1 задача в отчёте', async () => {
+    const run = await runAcceptanceScenario();
+    const filter = reportFilter({ from: '2026-01-15', to: '2026-01-15' });
+    const view = analyticsView(run.ws, filter);
+    expect(view.report.atomic).toEqual({ tasks: 1, minutes: 480, workDays: 1 });
+    expect(view.report.upper).toEqual({ tasks: 1, minutes: 480, workDays: 1 });
+    expect(view.load.minutes).toBe(480);
+    expect(view.load.days).toBe(1);
+  });
+
+  it('T38 20 часов и одна задача за два цикла TT-127', async () => {
+    const run = await runAcceptanceScenario();
+    const development = run.ws.workTypes.find((item) => item.name === 'Разработка');
+    expect(development).toBeDefined();
+    const filter = reportFilter({
+      from: '2026-01-12',
+      to: '2026-01-20',
+      workTypeIds: [development!.id],
+    });
+    const view = analyticsView(run.ws, filter);
+    expect(view.report.atomic).toEqual({ tasks: 1, minutes: 1200, workDays: 4 });
+    expect(view.report.upper).toEqual({ tasks: 1, minutes: 1200, workDays: 4 });
+
+    const sidorov = run.ws.employees.find((item) => item.fullName === 'Сидоров Алексей');
+    expect(sidorov).toBeDefined();
+    const bySidorov = analyticsView(
+      run.ws,
+      reportFilter({ from: '2026-01-12', to: '2026-01-20', employeeIds: [sidorov!.id] }),
+    );
+    expect(bySidorov.report.atomic).toEqual({ tasks: 1, minutes: 1200, workDays: 4 });
+    expect(bySidorov.report.upper).toEqual({ tasks: 0, minutes: 0, workDays: 0 });
+    expect(bySidorov.load.minutes).toBe(1200);
+    expect(bySidorov.load.days).toBe(4);
+  });
+
   it('T38 ни одна команда сценария не потеряна и не продублирована', async () => {
     const run = await runAcceptanceScenario();
     const operations = run.adapter.calls.map((call) => call.operationId);

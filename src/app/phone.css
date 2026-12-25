@@ -2,19 +2,29 @@
 .phone-root {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   min-height: 100vh;
+  /* The viewport covers the display: the notch and the home indicator stay free. */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   background: var(--bg);
   color: var(--text);
   font-size: 15px;
 }
 .phone-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-header);
+  /* The header stays below the status bar of the phone (native iOS check). */
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  border-bottom: 1px solid var(--border); background: var(--bg-header);
 }
 .phone-header h1 { margin: 0; font-size: 18px; }
 .phone-empty { padding: 16px; color: var(--text-muted); }
 .phone-nav {
   position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
+  /* The short content keeps the navigation at the bottom of the screen. */
+  margin-top: auto;
+  /* The bottom navigation keeps its labels above the home indicator. */
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--bg-header); border-top: 1px solid var(--border);
 }
 .phone-nav-item {
@@ -94,6 +104,8 @@
   display: flex; flex-direction: column; gap: 2px;
   border-bottom: 1px solid var(--border); padding-bottom: 6px; font-size: 13px;
 }
+.phone-team-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.phone-team-list .phone-team-notes li { border-bottom: none; padding-bottom: 0; }
 .phone-team-note { color: var(--text-muted); font-size: 12px; }
 .phone-task-reader { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .phone-reader-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -109,3 +121,16 @@
 }
 .phone-theme-button.is-active { background: var(--accent-soft); color: var(--accent-strong); }
 .phone-sync { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+
+/* Pairing QR image and manual fallback (review #06). */
+.pair-qr-image { width: 220px; height: 220px; image-rendering: pixelated; background: #fff; padding: 6px; border-radius: var(--radius-sm); }
+.pair-screen { padding: 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.pair-manual { display: flex; flex-direction: column; gap: 6px; }
+.pair-manual textarea {
+  width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-input); color: var(--text); padding: 8px; font: inherit;
+}
+.btn-link { border: 0; background: transparent; color: var(--accent-strong); padding: 0; text-align: left; font: inherit; cursor: pointer; }
+.phone-empty-block { padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.phone-last-success { margin: 0; padding: 8px 14px; font-size: 12px; }
+.phone-sync-messages { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Камера нужна для сканирования QR-кода компьютера.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Локальная сеть нужна для получения данных с компьютера.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_traceteam._tcp</string>
+	</array>
+</dict>
+</plist>

@@ -20,6 +20,30 @@ test('T36 the section of the sync shows the state of the service', async ({ page
   await expect(page.getByTestId('sync-demo-note')).toContainText('демонстрационном режиме');
 });
 
+test('T36 the snapshot time is shown separately from the exchange (review #44)', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openSync(page);
+
+  await expect(page.getByTestId('sync-last-success')).toContainText('Последний успешный обмен');
+  await expect(page.getByTestId('sync-snapshot-at')).toBeVisible();
+  await expect(page.getByTestId('sync-snapshot-at')).toContainText('Снимок собран');
+  await expect(page.getByTestId('sync-snapshot-at')).not.toContainText('снимок ещё не собран');
+});
+
+test('T36 the QR code is an image only on request (review #06)', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openSync(page);
+
+  await expect(page.getByTestId('sync-pairing')).toHaveCount(0);
+  await page.getByTestId('sync-start-pairing').click();
+  const image = page.getByTestId('sync-qr-image');
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute('src', /^data:image\/svg\+xml/);
+  await expect(page.getByTestId('sync-qr')).toBeVisible();
+  await page.getByTestId('sync-hide-pairing').click();
+  await expect(page.getByTestId('sync-pairing')).toHaveCount(0);
+});
+
 test('T36 the QR code is shown only on request', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSync(page);

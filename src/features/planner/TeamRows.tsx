@@ -27,7 +27,7 @@ export interface PlannerRowData {
 /** Compact lane geometry matching the approved 1440×900 mockups (row 48, bar 20). */
 export const BAR_H = 20;
 export const LANE_H = 24;
-const ROW_H = 48;
+const ROW_H = 56;
 const LANE_GAP = LANE_H - BAR_H;
 
 export interface TeamRowsProps {
@@ -39,6 +39,8 @@ export interface TeamRowsProps {
   nameWidth: number;
   today: DateOnly;
   selectedTaskId?: string | null;
+  /** Employee highlighted after the transition from the profile (T26, review #23). */
+  selectedEmployeeId?: string | null;
   onSelectTask?: (id: string) => void;
   onOpenTask?: (id: string) => void;
   readOnly?: boolean;
@@ -47,6 +49,10 @@ export interface TeamRowsProps {
   draggingTaskId?: string | null;
   utilizationByEmployee?: Map<ID, Utilization>;
   rangeSelection?: { employeeId: ID; startDay: DateOnly; endDay: DateOnly } | null;
+  /** Device setting «Высота строк» (T33, review #38). */
+  rowHeight?: number;
+  /** Device color overrides of the work types (T33, review #38). */
+  workTypeColors?: Record<string, string>;
 }
 
 export function buildPlannerRows(args: {
@@ -98,6 +104,7 @@ export function TeamRows(props: TeamRowsProps) {
     nameWidth,
     today,
     selectedTaskId,
+    selectedEmployeeId,
     onSelectTask,
     onOpenTask,
     readOnly,
@@ -106,7 +113,13 @@ export function TeamRows(props: TeamRowsProps) {
     draggingTaskId,
     utilizationByEmployee,
     rangeSelection,
+    rowHeight: preferredRowHeight,
+    workTypeColors,
   } = props;
+  const baseRowHeight =
+    typeof preferredRowHeight === 'number' && Number.isFinite(preferredRowHeight)
+      ? Math.max(36, Math.min(120, preferredRowHeight))
+      : ROW_H;
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const rows = buildPlannerRows({ ws, employees, cycleOverrides });
   const dayIndexByDate = new Map(days.map((d, i) => [d, i]));
@@ -131,7 +144,8 @@ export function TeamRows(props: TeamRowsProps) {
         const lanes = row.lanes.reduce((m, l) => Math.max(m, l.row + 1), 0);
         const laneCount = Math.max(1, lanes);
         const blockHeight = laneCount * BAR_H + (laneCount - 1) * LANE_GAP;
-        const rowHeight = laneCount === 1 ? ROW_H : Math.max(ROW_H, blockHeight + 4);
+        // The row grows beyond the chosen height only when parallel lanes need it.
+        const rowHeight = Math.max(baseRowHeight, blockHeight + 4);
         const topOffset = Math.round((rowHeight - blockHeight) / 2);
         const dropIdx = dropPreview && dropPreview.employeeId === row.employee.id ? dayIndexByDate.get(dropPreview.day) : undefined;
         const util = utilizationByEmployee?.get(row.employee.id);
@@ -142,9 +156,12 @@ export function TeamRows(props: TeamRowsProps) {
         return (
           <div
             key={row.employee.id}
-            className="employee-row"
+            className={`employee-row${selectedEmployeeId === row.employee.id ? ' is-selected' : ''}`}
             data-testid={`employee-row-${row.employee.id}`}
             data-employee-id={row.employee.id}
+            data-selected={selectedEmployeeId === row.employee.id ? 'true' : 'false'}
+            data-lanes={laneCount}
+            data-row-height={rowHeight}
             style={{ height: rowHeight }}
           >
             <div
@@ -230,6 +247,7 @@ export function TeamRows(props: TeamRowsProps) {
                     top={topOffset + rowIndex * LANE_H}
                     height={BAR_H}
                     barHeight={BAR_H}
+                    workTypeColor={bar.workType ? workTypeColors?.[bar.workType.id] : undefined}
                     selected={selectedTaskId === p.taskId}
                     readOnly={readOnly}
                     clippedLeft={p.start < firstDay}

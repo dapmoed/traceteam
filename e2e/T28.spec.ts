@@ -38,6 +38,76 @@ test('T28 the finished meeting shows the snapshot and exports Markdown without p
   await expect(markdown).toContainText('## Этап 1');
 });
 
+test('T28 review an old meeting is opened from history and exported without changing the snapshot', async ({ page }) => {
+  await page.addInitScript(() => {
+    const store: { text?: string } = {};
+    Object.defineProperty(window, '__reviewCopiedText', { value: () => store.text, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          store.text = text;
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByTestId('nav-daily').click();
+  await page.getByTestId('daily-discuss-TT-125').click();
+  await page.getByTestId('daily-notes').fill('ОБЩАЯ-СТРОКА-ИСТОРИИ');
+  await page.getByTestId('daily-notes').blur();
+  await page.getByTestId('daily-finish').click();
+  const snapshot = page.getByTestId('meeting-snapshot');
+  await expect(snapshot).toBeVisible();
+  const firstMarkdown = await page.getByTestId('snapshot-markdown').textContent();
+
+  // Leave and come back: the finished meeting is opened from history.
+  await page.getByTestId('nav-team').click();
+  await page.getByTestId('nav-daily').click();
+  await page.getByTestId('daily-history').click();
+  await expect(page.getByTestId('meeting-history')).toBeVisible();
+  const finishedButton = page.getByTestId('meeting-history').getByRole('button', { name: /завершена/ });
+  await expect(finishedButton).not.toHaveCount(0);
+  await finishedButton.first().click();
+  await expect(page.getByTestId('meeting-snapshot')).toBeVisible();
+
+  // The export controls are available for an old meeting.
+  await expect(page.getByTestId('snapshot-save')).toBeEnabled();
+  await expect(page.getByTestId('snapshot-copy')).toBeEnabled();
+  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+  await expect(page.getByTestId('snapshot-markdown')).toContainText('ОБЩАЯ-СТРОКА-ИСТОРИИ');
+
+  // The sections can be selected and return to the same Markdown.
+  await page.getByTestId('snapshot-section-stage2').uncheck();
+  await expect(page.getByTestId('snapshot-markdown')).not.toContainText('## Этап 2');
+  await page.getByTestId('snapshot-section-stage2').check();
+  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+
+  // Copy and save work without changing the stored snapshot.
+  await page.getByTestId('snapshot-copy').click();
+  const copied = await page.evaluate(
+    () => (window as unknown as { __reviewCopiedText?: () => string | undefined }).__reviewCopiedText?.() ?? null,
+  );
+  expect(copied).toBe(firstMarkdown);
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('snapshot-save').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.md$/);
+
+  // Reopening the same history entry gives the same Markdown.
+  await page.getByTestId('nav-team').click();
+  await page.getByTestId('nav-daily').click();
+  await page.getByTestId('daily-history').click();
+  await page
+    .getByTestId('meeting-history')
+    .getByRole('button', { name: /завершена/ })
+    .first()
+    .click();
+  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+});
+
 test('T28 the history of the meetings shows the finished meeting', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');

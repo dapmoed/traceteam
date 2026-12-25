@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 test.use({ locale: 'ru-RU' });
 
 async function openAnalytics(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/?analytics=demo');
   await page.getByTestId('nav-analytics').click();
   await expect(page.getByTestId('analytics-screen')).toBeVisible();
 }
@@ -68,6 +68,28 @@ test('T32 the CSV export of the load matches the screen', async ({ page }) => {
     .map((line) => Number(line.split(';')[2]))
     .reduce((total, value) => total + value, 0);
   expect(sum).toBe(344);
+});
+
+test('T32 the stale success message is cleared when the next export fails', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnalytics(page);
+
+  await page.getByTestId('analytics-export').click();
+  await page.getByTestId('export-format').selectOption('csv');
+  const downloads: Download[] = [];
+  page.on('download', (download) => {
+    downloads.push(download);
+  });
+  await page.getByTestId('export-confirm').click();
+  await expect(page.getByTestId('export-done')).toBeVisible();
+  await expect.poll(() => downloads.length).toBe(4);
+
+  // Changing the format clears the success of the previous set.
+  await page.getByTestId('export-format').selectOption('xlsx');
+  await expect(page.getByTestId('export-done')).toHaveCount(0);
+  await page.getByTestId('export-confirm').click();
+  await expect(page.getByTestId('export-error')).toContainText('настольном приложении');
+  await expect(page.getByTestId('export-done')).toHaveCount(0);
 });
 
 test('T32 the Excel export is written by the native side only', async ({ page }) => {

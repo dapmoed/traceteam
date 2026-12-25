@@ -9,29 +9,29 @@
 | T01 | Оболочка в существующем репозитории | — | ACTIVE | [evidence/T01.md](evidence/T01.md) |
 | T02 | Набор тестовых данных и проверяемые контракты | T01 | PASS | [evidence/T02.md](evidence/T02.md) |
 | T03 | Оболочка и темы | T02 | PASS | [evidence/T03.md](evidence/T03.md) |
-| T04 | Два месяца и закреплённые области | T03 | BLOCKED | [evidence/T04.md](evidence/T04.md) |
-| T05 | Прототип перемещения внутри Tauri | T04 | BLOCKED | [evidence/T05.md](evidence/T05.md) |
-| T06 | Ранний тест защищённой доставки | T01, T02 | BLOCKED | [evidence/T06.md](evidence/T06.md) |
+| T04 | Два месяца и закреплённые области | T03 | PASS (macOS N; Windows BLOCKED) | [evidence/T04.md](evidence/T04.md) |
+| T05 | Прототип перемещения внутри Tauri | T04 | PASS (macOS N; Windows BLOCKED) | [evidence/T05.md](evidence/T05.md) |
+| T06 | Ранний тест защищённой доставки | T01, T02 | PASS (macOS и физический iPhone по LAN; Windows BLOCKED) | [evidence/T06.md](evidence/T06.md) |
 | T07 | SQLite, миграции и атомарные операции | T02 | PASS | [evidence/T07.md](evidence/T07.md) |
 | T08 | Сохранение формы и восстановление после ошибки | T07 | PASS | [evidence/T08.md](evidence/T08.md) |
-| T09 | Справочники и сотрудники | T08 | BLOCKED | [evidence/T09.md](evidence/T09.md) |
+| T09 | Справочники и сотрудники | T08 | PASS (macOS N; Windows BLOCKED) | [evidence/T09.md](evidence/T09.md) |
 | T10 | Рабочие даты и исключения | T02 | PASS | [evidence/T10.md](evidence/T10.md) |
 | T11 | Иерархия задач и шаблоны | T09, T10 | PASS | [evidence/T11.md](evidence/T11.md) |
-| T12 | Jira и точки расширения | T11 | BLOCKED | [evidence/T12.md](evidence/T12.md) |
+| T12 | Jira и точки расширения | T11 | BLOCKED (macOS: копирование и ошибка без адреса PASS, открытие браузера не проверялось; Windows BLOCKED) | [evidence/T12.md](evidence/T12.md) |
 | T13 | Статусы, прогресс и повторное открытие | T11 | PASS | [evidence/T13.md](evidence/T13.md) |
 | T14 | Agreed deadline и дата закрытия | T13 | PASS | [evidence/T14.md](evidence/T14.md) |
 | T15 | Первое назначение и периоды | T11 | PASS | [evidence/T15.md](evidence/T15.md) |
 | T16 | Перенос всей работы и снятие с календаря | T15 | PASS | [evidence/T16.md](evidence/T16.md) |
 | T17 | Плановые часы и перегрузка | T13, T16 | PASS | [evidence/T17.md](evidence/T17.md) |
 | T18 | Связи FS и риск срыва | T15 | PASS | [evidence/T18.md](evidence/T18.md) |
-| T19 | Рабочий планировщик вместо стенда | T05, T16, T17, T18 | BLOCKED | [evidence/T19.md](evidence/T19.md) |
+| T19 | Рабочий планировщик вместо стенда | T05, T16, T17, T18 | PASS (macOS N; Windows BLOCKED) | [evidence/T19.md](evidence/T19.md) |
 | T20 | Три точки создания | T19, T12, T14 | PASS | [evidence/T20.md](evidence/T20.md) |
 | T21 | Модальная карточка и личная история задачи | T20 | PASS | [evidence/T21.md](evidence/T21.md) |
-| T22 | Реестр «Все задачи» | T21 | PASS | [evidence/T22.md](evidence/T22.md) |
+| T22 | Реестр «Все задачи» | T21 | PASS (macOS N; Windows BLOCKED) | [evidence/T22.md](evidence/T22.md) |
 | T23 | Корзина | T22 | PASS | [evidence/T23.md](evidence/T23.md) |
-| T24 | Календарь РФ | T10, T11 | PASS | [evidence/T24.md](evidence/T24.md) |
+| T24 | Календарь РФ | T10, T11 | PASS (macOS N; Windows BLOCKED) | [evidence/T24.md](evidence/T24.md) |
 | T25 | CSV отпусков и конфликты | T24, T16, T17, T19 | PASS | [evidence/T25.md](evidence/T25.md) |
-| T26 | Команда и личные заметки | T25, T21 | PASS | [evidence/T26.md](evidence/T26.md) |
+| T26 | Команда и личные заметки | T25, T21 | PASS (macOS N; Windows BLOCKED) | [evidence/T26.md](evidence/T26.md) |
 | T27 | Повестка и два этапа дейли | T26 | PASS | [evidence/T27.md](evidence/T27.md) |
 | T28 | Снимок встречи и Markdown | T27 | PASS | [evidence/T28.md](evidence/T28.md) |
 | T29 | Выборки и расчёты аналитики | T17, T23, T25 | PASS | [evidence/T29.md](evidence/T29.md) |
@@ -42,9 +42,9 @@
 | T34 | Резервирование, обновление и восстановление | T07, T33 | PASS | [evidence/T34.md](evidence/T34.md) |
 | T35 | Снимок для чтения и версия протокола | T28, T30, T34 | PASS | [evidence/T35.md](evidence/T35.md) |
 | T36 | Сопряжение и жизненный цикл соединения | T06, T35 | PASS | [evidence/T36.md](evidence/T36.md) |
-| T37 | iPhone для автономного просмотра | T03, T31, T36 | PASS | [evidence/T37.md](evidence/T37.md) |
-| T38 | Сквозные сценарии и визуальная проверка | T01–T37 | PASS (N — BLOCKED) | [evidence/T38.md](evidence/T38.md) |
-| T39 | Чистая сборка и отчёт передачи | T38 | PASS (N — BLOCKED) | [evidence/T39.md](evidence/T39.md) |
+| T37 | iPhone для автономного просмотра | T03, T31, T36 | PASS (iOS Simulator и физический iPhone; Windows BLOCKED) | [evidence/T37.md](evidence/T37.md) |
+| T38 | Сквозные сценарии и визуальная проверка | T01–T37 | PASS (N — macOS, iOS Simulator и физический iPhone PASS; Windows BLOCKED) | [evidence/T38.md](evidence/T38.md) |
+| T39 | Чистая сборка и отчёт передачи | T38 | PASS (N — macOS, iOS Simulator и физический iPhone PASS; Windows BLOCKED) | [evidence/T39.md](evidence/T39.md) |
 
 ## Дополнительная проверка Windows CI — 23.12.2026
 
@@ -57,6 +57,21 @@
 - Добавлена мобильная точка входа Tauri: без неё сборка iOS завершалась ошибкой отсутствующих runtime symbols. С `rustup` toolchain 1.98.0 собран и подписан debug-архив для физического устройства с локальным bundle ID `com.dapmoed.traceteam`.
 - Приложение установлено на iPhone 16 Pro под iOS 27.2.1, команда запуска успешна, процесс обнаружен на устройстве. Отображение экранов, автономный просмотр и сопряжение по локальной сети этим не проверены. Условия подписания и ограничения регистрации команд iOS требуют отдельной проверки перед полноценной эксплуатацией.
 
+## Устранение замечаний ревью — 24–25.12.2026
+
+- Ревью от 24.12.2026 на `62a6b30` (55 замечаний) разобрано по плану `docs/superpowers/plans/2026-12-24-remediation.md`. Все пункты 01–54 получили PASS с воспроизведением до, изменением, повторной проверкой и артефактами; пункт 55 закрыт в F1. Исходные выводы ревью в `docs/review/README.md` сохранены как историческая точка.
+- Ключевые исправления: восстановление 4 → 0 → 4 с уникальными страховочными копиями и проверкой/миграцией staged-файла (01, 07, 09); единая политика снимка — личные заметки владельца остаются в профиле его iPhone, скрыты в событиях, истории, дейли и экспорте (02); локальный день и `Clock`, обновление `as_of_day` при миграции и восстановлении (03); импорт календаря с FK и полным откатом ChangeSet (04); планировщик копий вне экрана настроек (05); путь сопряжения и сессия iPhone в системном хранилище, атомарная копия и подтверждение поколения (06, 39, 41–46, 51); подтверждение записи и повтор по operationId, разделение ошибки записи и чтения (08, 10, 11); черновик дейли, заметки, снимок и экспорт (13–20); календарь, команда и заметки (21–25); единые расчёты, фильтры, план-факт, подписи периода, график, реестр и настройки (26–38); загрузка, производительность и размер сборки (40–43, 47–53).
+- Полный прогон F1 выявил одну новую регрессию: `Autosave.retry` повторно отправлял уже сохранённое поле со старым `operationId`, получая `OPERATION_CONFLICT` в e2e T08. Исправлено в `src/application/autosave.ts` (сохранённые поля не перезапускаются), добавлен регрессионный unit-тест T08; e2e T08/T22/T27/T37 — 42 passed.
+- Итоговые проверки F1 (macOS 27.2.1 arm64, 25.12.2026): `npm run check` — без ошибок; `npm run build` — успешно (раздельные чанки Desktop/Phone, предупреждения >500 КБ нет); `npm run test:unit` — 445 passed (52 файла); `cargo test --locked --manifest-path src-tauri/Cargo.toml` — 122 passed (lib, main и 19 интеграционных наборов, doc-tests 0); `cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings` — чисто; `npm run test:e2e` — 272 passed (Chromium и WebKit, 3,2 мин); `git diff --check` — чисто. Снимки `docs/acceptance/visuals/*` после прогона не изменились (SHA-256 до/после совпали); T38 пишет снимки в `testInfo.outputPath` с отдельными файлами на браузер; `git status` до и после e2e совпал.
+- Прежние записи о Windows CI (сборка) и установке debug-архива на iPhone не подтверждают пользовательские сценарии на устройствах. Остаются BLOCKED только нативные и устройственные проверки: production-профили macOS/Windows (T05, T06, T09, T12, T19, T22, T24, T26, T38, T39), реальный iPhone (камера, QR, LAN/Bonjour, смена поколения, keychain/разрешения, поворот/сон, только чтение), сетевой каталог копий, реальный отказ диска/сети, 100 правок в нативном окне. Сборка, установка и браузерный стенд учитываются раздельно.
+- Обновлены `README.md`, `docs/run.md`, `docs/acceptance.md` (числа 445 / 272 / 122, снимки T38, личные заметки на iPhone владельца). Ветка `feature/traceteam-mvp`, HEAD `62a6b30`, изменения не закоммичены (commit/push не выполнялись).
+
+## Ускорение e2e — 25.12.2026
+
+- Замер до: `npm run test:e2e` — 272 passed (Chromium и WebKit) за 3,2 мин на dev-сервере Vite, `fullyParallel: false`, 4 воркера по умолчанию (50% от 8 логических ядер). Попытка `--fully-parallel --workers=8` на dev-сервере — 2,4 мин, но 3 падения по таймаутам (T04 в обоих браузерах из-за сотен последовательных locator-вызовов, T37 chromium из-за 5-секундного expect под нагрузкой).
+- Изменения: `playwright.config.ts` — `fullyParallel: true`, воркеры по умолчанию `100%` (`E2E_WORKERS` для ограничения), `expect.timeout` 10 с, `webServer` запускает `npm run e2e:serve`; `package.json` — `build:e2e` (`vite build --mode e2e --outDir dist-e2e`) и `e2e:serve` (`vite preview` на 1420); `src/main.tsx` — стенды включаются в `DEV` или `MODE === 'e2e'`, в обычную production-сборку не попадают (проверено: `npm run build` без чанков `Stand`/`PhoneStand`); `e2e/T04.spec.ts` — геометрия полос читается одним `page.evaluate` вместо сотен round-trip'ов, проверки пересечений и сообщение об ошибке сохранены; `dist-e2e/` добавлен в `.gitignore` и игнор ESLint.
+- Замер после: `npm run test:e2e` — 272 passed за 1,3–1,4 мин (реальное время 1:20–1:24, ускорение ~2,3×), два последовательных прогона зелёные. T04 отдельно: WebKit 6,0 → 1,1 с, Chromium 3,4 → 0,8 с. `npm run check`, `npm run build` — чисто. Документация обновлена (`docs/run.md`), временные сборки `dist-e2e` и `/tmp` очищаются.
+
 ## Шаблон записи evidence/Tnn.md
 
 - Дата, исполнитель, ветка, исходный commit, ОС и версии инструментов.
@@ -66,3 +81,20 @@
 - macOS / Windows / iOS — результат или причина отсутствия проверки.
 - Регрессии, ограничения, что требуется для снятия блокировки.
 - Следующая задача и сохранённые локальные изменения. Не включать токены, QR и личные данные.
+
+## Снятие блокировок N — 25.12.2026
+
+- Изолированная нативная проверка macOS (`TraceTeamCheck.app`, подменённые `HOME`/`CFFIXED_USER_HOME`/`TMPDIR`, синтетические данные; реальный профиль `REAL_UNCHANGED`): запуск и перезапуски, SQLite, команда и профиль, импорт календаря РФ через системный диалог Open, создание задачи и правка ключа Jira, карточка, перенос мышью из «Без плана» в планировщик с примагничиванием к рабочему дню, подсказка и двойной клик, реестр, копирование ключа TTMAC-1 в буфер, CSV реестра, дейли (оба этапа, снимок, заметка, Markdown в буфер и `.md` в `Downloads`), аналитика и XLSX через нативный выбор папки, копии/проверка/восстановление со сменой поколения и страховочной копией, выбор папки копий с отменой, сохранение темы после перезапуска, профиль → планировщик, ветка Jira «адрес не настроен» без запуска браузера.
+- Найдены и исправлены нативные дефекты: (1) `-wal`/`-shm` показывались как копии, а проверка/восстановление оставляли sidecar-файлы — фильтр `.db`, `with_read_only_no_sidecars`, очистка sidecar в `backup.rs`/`restore.rs`, добавлены тесты `t34_sidecars_of_copies_are_not_listed_as_backups` и `t34_checking_a_copy_leaves_no_sidecar_files_in_the_backup_folder`; (2) `export_files` и `choose_backup_folder` вызывали `blocking_pick_folder()` на главном потоке (панель выбора папки зависала, подтверждено `sample`) — команды переведены в `async fn` с `spawn_blocking` (диалог и запись вне главного потока), заодно вне главного потока загрузка источника календаря (`#[tauri::command(async)]`) и поиск LAN (`sync_discover`); (3) на iOS при `viewport-fit=cover` шапка уходила под строку состояния, а нижняя навигация не прижималась к низу — `env(safe-area-inset-*)` и `margin-top: auto` в `src/app/phone.css`.
+- iOS Simulator (Xcode 27.3, runtime iOS 27.0; iPhone 16 Pro и iPhone SE): debug-сборка под `aarch64-apple-ios-sim` с временной локальной обёрткой `xcrun` (SDK 27.3 против runtime 27.0 — ограничение CLI 2.9.1, файлы проекта не менялись), установка и запуск, пустой экран, экран сопряжения (отказ неверного QR нативной командой, отсутствие камеры даёт «Сканирование QR недоступно на этом устройстве» и повтор), чтение локальной копии без сети, выбор сотрудника/дня, недельный вид и карточка TT-127, календарь сотрудника, разделы «Задачи/Команда/Аналитика/Ещё», отсутствие редактирования, поворот, сохранение `phone-config.json` и тёмной темы после перезапуска, системная тёмная тема; проверки нажатий — временным XCUITest-раннером в `/tmp/traceteam-uitest` (в репозиторий не входит).
+- Не проверено: сетевой обмен «компьютер ↔ телефон», сопряжение LAN/QR с камерой, Keychain-сессия, смена поколения по сети, физический iPhone; открытие Jira в браузере (проверена ветка ошибки и копирование ключа); Windows (нет Windows Build Tools); настоящая сетевая папка копий; изоляция клиентов LAN.
+- Проверки 25.12.2026: `cargo test --locked` — 124 passed (0 failed); `cargo clippy --locked ... -- -D warnings` — чисто; `npm run check` — чисто; `npm run build` — успешно; `npm run test:unit` — 445 passed (52 файла); `npm run test:e2e` — 272 passed (1,5 мин); `git diff --check` — чисто. Документация: `docs/acceptance.md` §5/§7, `docs/run.md`, свидетельства T04/T05/T09/T12/T19/T22/T24/T26/T28/T31/T32/T34/T37/T38/T39. Commit/push не выполнялись.
+
+## Проверка на физическом iPhone — 25.12.2026
+
+- Физический iPhone 16 Pro (iOS 27.2.1), debug-сборка `com.example.traceteam` с личным профилем Apple Development владельца; старая тестовая сборка `com.dapmoed.traceteam` удалена с согласия. Компьютер — изолированное нативное macOS-приложение (`TraceTeamCheck.app`, подменённые `HOME`/`CFFIXED_USER_HOME`/`TMPDIR`, синтетическая БД); реальный профиль `REAL_UNCHANGED`, тестовая запись Keychain macOS удалена после проверки.
+- Нативный QR-сканер: плагин `src-tauri/ios-qr` (AVFoundation, префикс `traceteam-pair-v1:`), разрешения в `src-tauri/Info.ios.plist` и `src-tauri/Info.plist`, команда `phone_scan_qr` в белом списке. На устройстве проверены открытие сканера, разрешение камеры, подсказка и отмена; наведение на реальный QR не выполнялось (payload вводился вручную).
+- Сопряжение по LAN, TLS с пиннингом сертификата, Keychain-сессия iOS, получение копии ревизии 1 (Сидоров Алексей, TT-127, TT-152), обновление до ревизии 2, смена поколения с явным подтверждением (ревизии 3–8; итог — ревизия 8), чтение без сети, ручное «Обновить копию» и нормальный первый тап — PASS на устройстве (временный XCUITest-раннер в `/tmp/traceteam-uitest`, в репозиторий не входит).
+- Найдены и исправлены дефекты: (1) потеря первого тапа в состоянии ошибки — первое касание WKWebView вызывает `focus`, фоновый `refreshCopy(false)` ставил `busy=true`, кнопка «Подтвердить новое поколение» становилась `disabled` во время жеста; исправлено очередью подтверждения (`acceptPending`), кнопка не блокируется фоном, сообщение об ошибке не сбрасывается до результата; unit T37 — 26 passed, на устройстве одиночный тап дал ревизию 8; (2) потеря сессии Keychain после установки сборки через `devicectl` поверх существующего приложения (`NOT_PAIRED`) — экран `Pair` доступен поверх копии, добавлены сообщение и кнопка «Сопрячь с компьютером», восстановление по новому QR проверено на устройстве; (3) вводящая в заблуждение строка «Браузерный стенд…» в нативном экране «Синхронизация» — показывается только вне Tauri runtime, unit T36; (4) ранее — `env(safe-area-inset-*)` и прижатая нижняя навигация в `phone.css`.
+- Ограничения: причина потери Keychain-сессии при установке через `devicectl` не установлена; после остановки и повторного запуска сервиса на компьютере порт меняется и телефону нужен новый QR; после чистой переустановки iOS запрашивает локальную сеть (первый запрос может вернуть `No route to host`, повтор после «Разрешить» успешен); Windows BLOCKED (нет Windows Build Tools); открытие Jira в браузере, двух клиентов LAN, смена IP и настоящая сетевая папка копий не проверялись.
+- Итоговые проверки 25.12.2026: `npm run check` — чисто; `npm run build` — успешно; `npm run test:unit` — 449 passed (52 файла); `npm run test:e2e` — 272 passed (~1,6 мин); `cargo test --locked` — 124 passed (22 набора, 0 failed); `cargo clippy --locked ... -- -D warnings` — чисто; `git diff --check` — чисто. Документация обновлена (`README.md`, `docs/acceptance.md`, `docs/run.md`, свидетельства T06/T37/T38/T39). Commit/push не выполнялись.

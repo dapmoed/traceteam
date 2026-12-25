@@ -25,12 +25,14 @@ export function ExportDialog({ ws, view, filter, onClose }: ExportDialogProps) {
   const run = async () => {
     setBusy(true);
     setError(null);
+    setDone(null);
     const result = await saveExport(files, null);
     setBusy(false);
     if (result.ok) {
       setDone(result.value);
       return;
     }
+    setDone(null);
     setError(result.error.message);
   };
 
@@ -47,7 +49,11 @@ export function ExportDialog({ ws, view, filter, onClose }: ExportDialogProps) {
             className="select"
             data-testid="export-format"
             value={format}
-            onChange={(e) => setFormat(e.target.value === 'csv' ? 'csv' : 'xlsx')}
+            onChange={(e) => {
+              setFormat(e.target.value === 'csv' ? 'csv' : 'xlsx');
+              setDone(null);
+              setError(null);
+            }}
           >
             <option value="xlsx">Excel (.xlsx)</option>
             <option value="csv">CSV</option>

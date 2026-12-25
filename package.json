@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:e2e": "vite build --mode e2e --outDir dist-e2e",
+    "e2e:serve": "npm run build:e2e && vite preview --outDir dist-e2e --port 1420 --strictPort",
     "preview": "vite preview",
     "tauri": "tauri",
     "check": "tsc --noEmit && eslint .",
@@ -22,6 +24,7 @@
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
     "papaparse": "^5.5.3",
+    "qrcode-generator": "1.4.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zod": "^4.1.12"

@@ -304,3 +304,89 @@ fn t07_read_workspace_ignores_unrelated_path_input() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     let _ = Path::new("unused");
 }
+
+
+// ---------- A1 (review #07): failed restore returns a working connection ----------
+
+fn add_employees(conn: &Connection, count: usize) {
+    for index in 0..count {
+        conn.execute(
+            "INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+            rusqlite::params![
+                format!("emp-{}", index + 1),
+                "11111111-1111-4111-8111-000000000003",
+                format!("Сотрудник {}", index + 1),
+                "#66C58B"
+            ],
+        )
+        .unwrap();
+    }
+}
+
+fn employee_count(conn: &Connection) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM employees", [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn t07_review_a1_failed_restore_returns_working_connection() {
+    let (conn, path) = fresh("restore-fail");
+    add_employees(&conn, 4);
+    let dir = path.parent().unwrap().to_path_buf();
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let source = traceteam_lib::db::backup::run_daily_backup(&conn, &copies, 30, "2026-12-07")
+        .unwrap()
+        .path;
+    // The chosen copy disappears between selection and confirmation.
+    std::fs::remove_file(&source).unwrap();
+
+    let generation_before = read_workspace(&conn).unwrap().generation_id;
+    let mut slot = Some(conn);
+    let error = traceteam_lib::commands::maintenance::restore_with_connection(&mut slot, &path, &copies, &source)
+        .unwrap_err();
+    assert_eq!(error.code, "RESTORE_FAILED");
+    assert!(!error.message.is_empty());
+    // The connection is back: reads and writes work without restart.
+    let conn = slot.as_ref().expect("соединение должно остаться рабочим после отказа");
+    assert_eq!(employee_count(conn), 4);
+    assert_eq!(read_workspace(conn).unwrap().generation_id, generation_before);
+    let mut write_conn = slot.take().unwrap();
+    let ws = read_workspace(&write_conn).unwrap();
+    let input = create_employee_change(&ws.generation_id, ws.rev, "op-after-fail", "emp-after");
+    let applied = apply_changes(&mut write_conn, &input).unwrap();
+    assert_eq!(applied.rev, ws.rev + 1);
+    assert_eq!(employee_count(&write_conn), 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t07_review_a1_successful_restore_reopens_and_accepts_next_write() {
+    let (conn, path) = fresh("restore-ok");
+    add_employees(&conn, 4);
+    let dir = path.parent().unwrap().to_path_buf();
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let source = traceteam_lib::db::backup::run_daily_backup(&conn, &copies, 30, "2026-12-07")
+        .unwrap()
+        .path;
+    // Change the live database after the copy was made.
+    conn.execute("INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES ('emp-extra', '11111111-1111-4111-8111-000000000003', 'Лишний', '#EDCA5A', NULL)", []).unwrap();
+    assert_eq!(employee_count(&conn), 5);
+    let generation_before = read_workspace(&conn).unwrap().generation_id;
+    let mut slot = Some(conn);
+
+    let outcome = traceteam_lib::commands::maintenance::restore_with_connection(&mut slot, &path, &copies, &source)
+        .expect("восстановление должно пройти");
+    assert_ne!(outcome.generation_id, generation_before);
+    assert!(outcome.safety_copy.is_file());
+    let mut conn = slot.take().expect("после успеха соединение открыто");
+    assert_eq!(employee_count(&conn), 4);
+    let ws = read_workspace(&conn).unwrap();
+    assert_eq!(ws.generation_id, outcome.generation_id);
+    // The next write passes without restarting the application.
+    let input = create_employee_change(&ws.generation_id, ws.rev, "op-after-restore", "emp-new");
+    let applied = apply_changes(&mut conn, &input).unwrap();
+    assert_eq!(applied.rev, ws.rev + 1);
+    assert_eq!(employee_count(&conn), 5);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -15,6 +15,8 @@ import type {
   SyncStatus,
 } from '../../platform/iosSync';
 import { currentSync } from '../../platform/iosSync';
+import { qrDataUrl } from '../../platform/qr';
+import { isTauriRuntime } from '../../platform/runtime';
 import './settings.css';
 
 export interface SyncProps {
@@ -25,6 +27,16 @@ export interface SyncProps {
 /** The moment of the last successful exchange for the screen. */
 export function formatLastSuccess(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value <= 0) return 'обмена ещё не было';
+  const date = new Date(value * 1000);
+  if (Number.isNaN(date.getTime())) return 'дата неизвестна';
+  return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** The moment of the last publication of the snapshot (review #44). */
+export function formatSnapshotTime(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return 'снимок ещё не собран';
+  }
   const date = new Date(value * 1000);
   if (Number.isNaN(date.getTime())) return 'дата неизвестна';
   return `${formatLocalDate(date)}, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
@@ -92,10 +104,13 @@ export function Sync({ bridge }: SyncProps) {
       setNow(Date.now());
       setNotice('QR-код создан, он действует 120 секунд');
       setError(null);
+      // Starting the pairing starts the service: the state of the service
+      // is refreshed so the screen does not show it as stopped.
+      await reload();
     } else {
       setError(result.error.message);
     }
-  }, [sync]);
+  }, [reload, sync]);
 
   const handleStop = useCallback(async () => {
     setBusy(true);
@@ -120,10 +135,11 @@ export function Sync({ bridge }: SyncProps) {
     const result = await sync.refresh();
     setBusy(false);
     if (result.ok) {
-      setNotice(`Данные обновлены, ревизия ${result.value}`);
+      setNotice(`Снимок пересобран, ревизия ${result.value}`);
       setError(null);
       await reload();
     } else {
+      setNotice(null);
       setError(result.error.message);
     }
   }, [reload, sync]);
@@ -172,10 +188,12 @@ export function Sync({ bridge }: SyncProps) {
         Телефон получает копию данных по локальной сети. Соединение защищено сертификатом
         компьютера: адрес может измениться, доверие остаётся прежним.
       </p>
-      <p className="muted" data-testid="sync-demo-note">
-        Браузерный стенд показывает состояние сервиса в демонстрационном режиме: порт не
-        открывается и телефон не сопрягается.
-      </p>
+      {!isTauriRuntime() ? (
+        <p className="muted" data-testid="sync-demo-note">
+          Браузерный стенд показывает состояние сервиса в демонстрационном режиме: порт не
+          открывается и телефон не сопрягается.
+        </p>
+      ) : null}
 
       <div className="sync-block">
         <h4>Состояние сервиса</h4>
@@ -189,6 +207,9 @@ export function Sync({ bridge }: SyncProps) {
         ) : null}
         <p className="muted" data-testid="sync-last-success">
           Последний успешный обмен: {formatLastSuccess(status?.lastSuccessAt ?? null)}
+        </p>
+        <p className="muted" data-testid="sync-snapshot-at">
+          Снимок собран: {formatSnapshotTime(status?.snapshotAt)}
         </p>
         <div className="sync-actions">
           <button
@@ -238,10 +259,28 @@ export function Sync({ bridge }: SyncProps) {
         </button>
         {pairing ? (
           <div className="sync-pairing" data-testid="sync-pairing">
-            <code data-testid="sync-qr">{pairing.qr}</code>
+            {!expired ? (
+              <img
+                className="sync-qr-image"
+                data-testid="sync-qr-image"
+                src={qrDataUrl(pairing.qr)}
+                alt="QR-код для сопряжения телефона"
+              />
+            ) : null}
+            <code data-testid="sync-qr" hidden={expired}>
+              {pairing.qr}
+            </code>
             <p className="muted" data-testid="sync-qr-remaining">
               {expired ? 'Код истёк, запросите новый' : `Осталось: ${formatRemaining(pairing.expiresAt, now)}`}
             </p>
+            <button
+              type="button"
+              className="btn"
+              data-testid="sync-hide-pairing"
+              onClick={() => setPairing(null)}
+            >
+              Скрыть QR
+            </button>
           </div>
         ) : null}
       </div>

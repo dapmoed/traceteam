@@ -3,7 +3,7 @@ import { makeDemo } from '../../src/dev/demo';
 import { createFakeAdapter } from '../../src/dev/fakeAdapter';
 import { WorkspaceStore } from '../../src/application/store';
 import { finalizeMeeting } from '../../src/application/meetingSnapshot';
-import { renderMarkdown } from '../../src/integrations/markdown';
+import { DEFAULT_SECTIONS, renderMarkdown } from '../../src/integrations/markdown';
 import type { Workspace } from '../../src/domain/model';
 
 const demo = () => makeDemo(42, '2026-12-09');
@@ -141,6 +141,226 @@ describe('T28 snapshot of the meeting', () => {
     // The snapshot is a copy: the workspace changes do not change it.
     const parsed = JSON.parse(meeting!.finalSnapshotJson!) as { decisions: Array<{ discussed: boolean }> };
     expect(parsed.decisions.find((d) => d.discussed)).toBeTruthy();
+  });
+
+  it('T28 review a snapshot keeps only the comments of its own meeting and never old task comments', () => {
+    const ws = demo();
+    const parent = taskByKey(ws, 'TT-125');
+    const employee = ws.employees[0];
+    const createdAt = '2026-12-09T09:10:00.000Z';
+    ws.notes = [
+      ...ws.notes,
+      {
+        id: 'note-m1',
+        scope: 'meeting',
+        subjectId: 'meeting-1',
+        meetingId: 'meeting-1',
+        body: 'СТРОКА-ПЕРВОЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-m2',
+        scope: 'meeting',
+        subjectId: 'meeting-2',
+        meetingId: 'meeting-2',
+        body: 'СТРОКА-ВТОРОЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-foreign',
+        scope: 'meeting',
+        subjectId: 'meeting-3',
+        meetingId: 'meeting-3',
+        body: 'ЧУЖАЯ-СТРОКА-ТРЕТЬЕЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-legacy',
+        scope: 'meeting',
+        subjectId: 'meeting-1',
+        meetingId: null,
+        body: 'ЛЕГАСИ-ПЕРВОЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-task-m1',
+        scope: 'task',
+        subjectId: parent.id,
+        meetingId: 'meeting-1',
+        body: 'КОММЕНТАРИЙ-ЭТОЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-task-old',
+        scope: 'task',
+        subjectId: parent.id,
+        meetingId: null,
+        body: 'СТАРЫЙ-КОММЕНТАРИЙ-ЗАДАЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-task-m2',
+        scope: 'task',
+        subjectId: parent.id,
+        meetingId: 'meeting-2',
+        body: 'КОММЕНТАРИЙ-ВТОРОЙ-ВСТРЕЧИ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: 'note-private-review',
+        scope: 'employee_private',
+        subjectId: employee.id,
+        meetingId: null,
+        body: 'ЛИЧНАЯ-СТРОКА-НЕ-В-ОТЧЁТ',
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ];
+
+    const first = finalizeMeeting(ws, 'meeting-1', contextOf(ws, '2026-12-09T10:00:00.000Z'), {
+      discussed: [parent.id],
+    });
+    const firstBodies = first.comments.map((c) => c.body);
+    expect(firstBodies).toContain('СТРОКА-ПЕРВОЙ-ВСТРЕЧИ');
+    expect(firstBodies).toContain('ЛЕГАСИ-ПЕРВОЙ-ВСТРЕЧИ');
+    expect(firstBodies).toContain('КОММЕНТАРИЙ-ЭТОЙ-ВСТРЕЧИ');
+    expect(firstBodies).not.toContain('СТРОКА-ВТОРОЙ-ВСТРЕЧИ');
+    expect(firstBodies).not.toContain('ЧУЖАЯ-СТРОКА-ТРЕТЬЕЙ-ВСТРЕЧИ');
+    expect(firstBodies).not.toContain('СТАРЫЙ-КОММЕНТАРИЙ-ЗАДАЧИ');
+    expect(firstBodies).not.toContain('КОММЕНТАРИЙ-ВТОРОЙ-ВСТРЕЧИ');
+    expect(JSON.stringify(first)).not.toContain('ЛИЧНАЯ-СТРОКА-НЕ-В-ОТЧЁТ');
+
+    const second = finalizeMeeting(
+      ws,
+      'meeting-2',
+      { ...contextOf(ws, '2026-12-09T11:00:00.000Z'), meetingId: 'meeting-2' },
+      { discussed: [parent.id] },
+    );
+    const secondBodies = second.comments.map((c) => c.body);
+    expect(secondBodies).toContain('СТРОКА-ВТОРОЙ-ВСТРЕЧИ');
+    expect(secondBodies).toContain('КОММЕНТАРИЙ-ВТОРОЙ-ВСТРЕЧИ');
+    expect(secondBodies).not.toContain('СТРОКА-ПЕРВОЙ-ВСТРЕЧИ');
+    expect(secondBodies).not.toContain('ЛЕГАСИ-ПЕРВОЙ-ВСТРЕЧИ');
+    expect(secondBodies).not.toContain('ЧУЖАЯ-СТРОКА-ТРЕТЬЕЙ-ВСТРЕЧИ');
+    expect(secondBodies).not.toContain('СТАРЫЙ-КОММЕНТАРИЙ-ЗАДАЧИ');
+    expect(secondBodies).not.toContain('КОММЕНТАРИЙ-ЭТОЙ-ВСТРЕЧИ');
+    expect(JSON.stringify(second)).not.toContain('СТРОКА-ПЕРВОЙ-ВСТРЕЧИ');
+    expect(JSON.stringify(second)).not.toContain('ЛИЧНАЯ-СТРОКА-НЕ-В-ОТЧЁТ');
+  });
+
+  it('T28 review changes and task notes inside a meeting belong to that meeting only', async () => {
+    const ws = demo();
+    const adapter = createFakeAdapter(ws);
+    const store = new WorkspaceStore(adapter, ws);
+    const parent = taskByKey(ws, 'TT-125');
+    const child = taskByKey(ws, 'TT-127');
+
+    const start = await store.dispatch(
+      {
+        type: 'startMeeting',
+        meetingId: 'meeting-1',
+        startedAt: '2026-12-09T09:00:00.000Z',
+        previousEnd: null,
+        agenda: [{ subjectKind: 'task', subjectId: parent.id }],
+      },
+      { meetingId: 'meeting-1', context: { now: '2026-12-09T09:00:00.000Z', today: '2026-12-09' } },
+    );
+    expect(start.ok).toBe(true);
+
+    const inside = await store.dispatch(
+      { type: 'setField', entity: 'task', id: child.id, field: 'title', value: 'Переименовано на встрече' },
+      { meetingId: 'meeting-1', context: { now: '2026-12-09T10:00:00.000Z', today: '2026-12-09' } },
+    );
+    expect(inside.ok).toBe(true);
+
+    const note = await store.dispatch(
+      { type: 'saveNote', scope: 'task', subjectId: parent.id, body: 'КОММЕНТАРИЙ-НА-ВСТРЕЧЕ' },
+      { meetingId: 'meeting-1', context: { now: '2026-12-09T10:05:00.000Z', today: '2026-12-09' } },
+    );
+    expect(note.ok).toBe(true);
+    const savedNote = store.getWorkspace().notes.find((n) => n.body === 'КОММЕНТАРИЙ-НА-ВСТРЕЧЕ');
+    expect(savedNote?.meetingId).toBe('meeting-1');
+
+    // A change of the same day outside any meeting: the old time-based rule took it into the snapshot.
+    const outside = await store.dispatch(
+      { type: 'setField', entity: 'task', id: child.id, field: 'title', value: 'Переименовано вне встречи' },
+      { context: { now: '2026-12-09T10:10:00.000Z', today: '2026-12-09' } },
+    );
+    expect(outside.ok).toBe(true);
+
+    // A change of another meeting inside the same time window.
+    const other = await store.dispatch(
+      { type: 'setField', entity: 'task', id: child.id, field: 'title', value: 'Переименовано на другой встрече' },
+      { meetingId: 'meeting-2', context: { now: '2026-12-09T10:15:00.000Z', today: '2026-12-09' } },
+    );
+    expect(other.ok).toBe(true);
+
+    const finish = await store.dispatch(
+      {
+        type: 'finalizeMeeting',
+        meetingId: 'meeting-1',
+        discussed: [parent.id],
+        notes: '',
+        startedAt: '2026-12-09T09:00:00.000Z',
+      },
+      { meetingId: 'meeting-1', context: { now: '2026-12-09T11:00:00.000Z', today: '2026-12-09' } },
+    );
+    expect(finish.ok).toBe(true);
+
+    const meeting = store.getWorkspace().meetings.find((m) => m.id === 'meeting-1')!;
+    const snapshot = JSON.parse(meeting.finalSnapshotJson!) as {
+      comments: Array<{ body: string }>;
+      changes: Array<{ entityKind: string; entityId: string; type: string }>;
+    };
+    expect(snapshot.comments.some((c) => c.body === 'КОММЕНТАРИЙ-НА-ВСТРЕЧЕ')).toBe(true);
+    // Only the three events of this meeting: meeting created, task updated, note created.
+    expect(snapshot.changes).toHaveLength(3);
+    expect(snapshot.changes.map((c) => `${c.entityKind}:${c.type}`).sort()).toEqual([
+      'meeting:created',
+      'note:created',
+      'task:updated',
+    ]);
+    // The change outside the meeting and the change of the other meeting are not in the snapshot.
+    const workspace = store.getWorkspace();
+    const meeting1Events = workspace.events.filter((event) => event.meetingId === 'meeting-1');
+    expect(meeting1Events.every((event) => event.at !== '2026-12-09T10:10:00.000Z')).toBe(true);
+    expect(snapshot.changes.some((c) => c.entityKind === 'task' && c.entityId === child.id)).toBe(true);
+  });
+
+  it('T28 review the repeated Markdown of a stored meeting is identical for the same sections and keeps hidden rows', () => {
+    const ws = demo();
+    const parent = taskByKey(ws, 'TT-125');
+    const child = taskByKey(ws, 'TT-127');
+    const snapshot = finalizeMeeting(ws, 'meeting-1', contextOf(ws), {
+      discussed: [parent.id],
+      notes: 'ОБЩАЯ-СТРОКА-ПОВТОР',
+    });
+    // The second stage row hidden by the UI filter is still present in the report.
+    const employee = ws.employees.find((e) => e.fullName.startsWith('Сидоров'))!;
+    expect(
+      snapshot.stages.employee
+        .find((group) => group.employeeId === employee.id)
+        ?.items.some((item) => item.taskId === child.id),
+    ).toBe(true);
+    expect(renderMarkdown(snapshot)).toContain(child.title);
+
+    const stored = JSON.parse(JSON.stringify(snapshot)) as typeof snapshot;
+    const sections = { ...DEFAULT_SECTIONS, stage2: false };
+    const first = renderMarkdown(snapshot, sections);
+    const second = renderMarkdown(stored, sections);
+    expect(second).toBe(first);
+    expect(first).not.toContain('## Этап 2');
+    expect(second).not.toContain('## Этап 2');
+    const fullFirst = renderMarkdown(snapshot);
+    const fullSecond = renderMarkdown(stored);
+    expect(fullSecond).toBe(fullFirst);
   });
 
   it('T28 a meeting can be continued as one resumable draft', async () => {

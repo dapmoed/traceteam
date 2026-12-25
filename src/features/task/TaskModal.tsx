@@ -2,20 +2,21 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from 'react';
 import type { Atomic, Cycle, DateOnly, Task, Workspace } from '../../domain/model';
 import type { Command, Result } from '../../application/contracts';
+import type { DispatchOptions } from '../../application/store';
 import { parentSummary } from '../../domain/status';
 import { describeSaveState, Autosave, type AutosaveStore, type SaveState } from '../../application/autosave';
 import { noteThreadsForCard, taskCommentCount } from '../../application/notes';
 import { openJiraIssue } from '../../platform/tauri';
 import { statusColorVars } from '../planner/TaskBar';
 import { CompositeHeader } from './CompositeHeader';
-import { AtomicFields, ATOMIC_STATUS_LABELS, type RunAction } from './AtomicFields';
+import { AtomicFields, ATOMIC_STATUS_LABELS } from './AtomicFields';
 import { TaskHistory } from './TaskHistory';
 import { DeadlineDialog } from './DeadlineDialog';
 import { Dependencies } from './Dependencies';
 import { Notes } from '../notes/Notes';
 import './task-card.css';
 
-export type CardDispatch = (command: Command) => Promise<Result<{ rev: number }>>;
+export type CardDispatch = (command: Command, options?: DispatchOptions) => Promise<Result<{ rev: number }>>;
 
 export interface TaskModalProps {
   ws: Workspace;
@@ -76,8 +77,8 @@ class LiveDispatchStore implements AutosaveStore {
     this.handler = next;
   }
 
-  dispatch(command: Command): Promise<Result<{ rev: number }>> {
-    return this.handler(command);
+  dispatch(command: Command, options?: DispatchOptions): Promise<Result<{ rev: number }>> {
+    return this.handler(command, options);
   }
 
   async idle(): Promise<void> {
@@ -132,13 +133,13 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
   const pendingActionRef = useRef<Promise<void>>(Promise.resolve());
   const closingRef = useRef(false);
 
-  const runAction = useCallback<RunAction>((command) => {
+  const runAction = useCallback<CardDispatch>((command, options) => {
     const saving = { state: 'saving' as const, command };
     actionRef.current = saving;
     setActionState(saving);
     let promise: Promise<Result<{ rev: number }>>;
     try {
-      promise = store.dispatch(command);
+      promise = store.dispatch(command, options);
     } catch {
       promise = Promise.resolve({
         ok: false,
@@ -176,7 +177,10 @@ export function TaskModal({ ws, taskId, dispatch, readOnly, onClose }: TaskModal
     return settled;
   }, [store]);
 
-  const commandDispatch = useCallback<CardDispatch>((command) => runAction(command), [runAction]);
+  const commandDispatch = useCallback<CardDispatch>(
+    (command, options) => runAction(command, options),
+    [runAction],
+  );
 
   const rootTask = ws.tasks.find((t) => t.id === selection.taskId) ?? null;
   const isCompositeRoot = rootTask?.kind === 'composite';

@@ -44,8 +44,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.0
       - name: Установка зависимостей
         run: npm ci
+      - name: Сборка фронтенда
+        # A0 собирает тестовый помощник review_workspace; ему нужен dist/
+        run: npm run build
       - name: vitest run
         run: npm run test:unit
 

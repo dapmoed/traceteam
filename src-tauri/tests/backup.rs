@@ -7,12 +7,17 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use traceteam_lib::commands::maintenance::{default_backup_dir, resolve_backup_folder};
+use traceteam_lib::db::configure;
 use traceteam_lib::db::backup::{
     classify, is_plain_sqlite_file, list_backups, missed_backup_pending, rotate_daily_copies,
     run_daily_backup, run_manual_backup, verify_database_file, BackupKind,
 };
 use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
-use traceteam_lib::db::restore::{read_identity, restore_database, verify_restore_source};
+use traceteam_lib::db::restore::{
+    read_identity, restore_database, restore_database_with_day, verify_restore_source,
+};
+use traceteam_lib::db::migrate::{apply_single_migration_for_tests, latest_version};
 
 const ROLE_ID: &str = "11111111-1111-4111-8111-000000000003";
 
@@ -334,6 +339,317 @@ fn t34_a_copy_is_made_into_a_chosen_folder_whatever_its_kind() {
     assert!(entry.path.starts_with(&shared));
     assert!(entry.path.is_file());
     verify_database_file(&entry.path).unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+// ---------- A1 (review #01, #07, #09): restore, unique safety copy, old schema ----------
+
+/// A real database file with `count` employees (the first one is emp-1).
+fn make_database_with_employees(path: &Path, count: usize) -> Connection {
+    let conn = make_database(path);
+    for index in 1..count {
+        conn.execute(
+            "INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+            rusqlite::params![format!("emp-{}", index + 1), ROLE_ID, format!("Сотрудник {}", index + 1), "#66C58B"],
+        )
+        .unwrap();
+    }
+    conn
+}
+
+fn sha_of(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).unwrap();
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    hex::encode(hasher.finalize())
+}
+
+#[test]
+fn t34_review_a1_restore_safety_copy_roundtrip_4_to_0_to_4() {
+    let dir = temp_dir("a1-roundtrip");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database_with_employees(&db_path, 4);
+    assert_eq!(employee_count(&db_path), 4);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    // An empty database (zero employees) is the copy the user restores first.
+    let empty_path = dir.join("empty.db");
+    let empty = make_database(&empty_path);
+    empty.execute("DELETE FROM employees", []).unwrap();
+    assert_eq!(employee_count(&empty_path), 0);
+
+    let identity = read_identity(&conn).unwrap();
+    drop(empty);
+    drop(conn);
+
+    let first = restore_database(&db_path, &empty_path, &copies, &identity).unwrap();
+    assert_eq!(employee_count(&db_path), 0, "после восстановления пустой копии задач 0");
+    assert!(first.safety_copy.is_file());
+
+    // The safety copy made by the first restore still holds the original 4 records.
+    assert_eq!(employee_count(&first.safety_copy), 4);
+    let safety_checksum = sha_of(&first.safety_copy);
+
+    let live = Connection::open(&db_path).unwrap();
+    let identity_after_first = read_identity(&live).unwrap();
+    drop(live);
+    let second = restore_database(&db_path, &first.safety_copy, &copies, &identity_after_first).unwrap();
+    assert_eq!(employee_count(&db_path), 4, "восстановление страховочной копии возвращает 4 записи");
+    assert_ne!(first.safety_copy, second.safety_copy, "страховочные копии получают уникальные имена");
+    // The source file chosen by the user stayed byte-for-byte unchanged.
+    assert_eq!(sha_of(&first.safety_copy), safety_checksum);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_review_a1_missing_source_is_refused_before_safety_copy() {
+    let dir = temp_dir("a1-missing");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database_with_employees(&db_path, 4);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let identity = read_identity(&conn).unwrap();
+    drop(conn);
+
+    // The copy was chosen by the user and then removed before confirmation.
+    let source = copies.join("traceteam-2026-12-07.db");
+    let before = list_backups(&copies).len();
+    let error = restore_database(&db_path, &source, &copies, &identity).unwrap_err();
+    assert!(error.0.contains("не найден"), "unexpected message: {}", error.0);
+    assert_eq!(employee_count(&db_path), 4);
+    // No new safety copy was created for the failed restore.
+    assert_eq!(list_backups(&copies).len(), before);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_review_a1_write_error_keeps_the_previous_copy() {
+    let dir = temp_dir("a1-write-error");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let dest = copies.join("traceteam-2026-12-07.db");
+    std::fs::write(&dest, b"OLD COPY").unwrap();
+    // A directory at the temporary path makes publication fail before replacing dest.
+    std::fs::create_dir_all(copies.join(".traceteam-2026-12-07.db.tmp")).unwrap();
+
+    let error = run_daily_backup(&conn, &copies, 30, "2026-12-07").unwrap_err();
+    assert!(!error.0.is_empty());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"OLD COPY");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_review_a3_restore_sets_the_current_local_day() {
+    let dir = temp_dir("a3-restore-day");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    // The copy stores the working day of the day it was made (2026-12-07).
+    let source = run_daily_backup(&conn, &copies, 30, "2026-12-07").unwrap().path;
+    let identity = read_identity(&conn).unwrap();
+    assert_eq!(identity.as_of_day, "2026-12-07");
+    drop(conn);
+
+    // The restore happens on another local day: the restored database gets
+    // the current day, not the old day of the copy (review #03).
+    let outcome = restore_database_with_day(
+        &db_path,
+        &source,
+        &copies,
+        &identity,
+        Some("2026-01-13"),
+    )
+    .unwrap();
+    assert_ne!(outcome.generation_id, identity.generation_id);
+    let restored = Connection::open(&db_path).unwrap();
+    let (day, generation): (String, String) = restored
+        .query_row("SELECT as_of_day, generation_id FROM meta WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(day, "2026-01-13");
+    assert_eq!(generation, outcome.generation_id);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_review_a3_restore_of_an_old_schema_copy_migrates_with_the_current_day() {
+    let dir = temp_dir("a3-restore-old-day");
+    let db_path = dir.join("traceteam.db");
+    let live = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let identity = read_identity(&live).unwrap();
+    drop(live);
+
+    let old_path = copies.join("traceteam-2026-11-01.db");
+    let old = Connection::open(&old_path).unwrap();
+    apply_single_migration_for_tests(&old, 1).unwrap();
+    old.execute(
+        "INSERT INTO meta(id, schema_version, dataset_id, generation_id, rev, as_of_day) VALUES (1, 1, 'ds-old', 'gen-old', 0, '2026-11-01')",
+        [],
+    )
+    .unwrap();
+    old.execute(
+        "INSERT INTO workspace_settings(id, jira_base_url, trash_retention_days, standard_workday_minutes, hide_children_of_discussed) VALUES (1, '', 30, 480, 1)",
+        [],
+    )
+    .unwrap();
+    drop(old);
+
+    restore_database_with_day(&db_path, &old_path, &copies, &identity, Some("2026-01-13")).unwrap();
+    let restored = Connection::open(&db_path).unwrap();
+    let (version, day): (i64, String) = restored
+        .query_row("SELECT schema_version, as_of_day FROM meta WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(version, latest_version());
+    assert_eq!(day, "2026-01-13");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t03_review_the_default_backup_folder_is_created_and_a_chosen_missing_one_is_reported() {
+    let dir = temp_dir("a3-default-folder");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let db_path = data.join("traceteam.db");
+    let conn = make_database(&db_path);
+    assert!(!default_backup_dir(&db_path).exists());
+
+    // The default folder of the copies is the only one that is created.
+    let default = resolve_backup_folder(&db_path, None).unwrap();
+    assert_eq!(default, default_backup_dir(&db_path));
+    assert!(default.is_dir());
+    let entry = run_daily_backup(&conn, &default, 30, "2026-12-07").unwrap();
+    assert!(entry.path.is_file());
+
+    // An explicit folder that disappeared is reported and never created.
+    let missing = dir.join("no-such-folder");
+    let error = resolve_backup_folder(&db_path, Some(missing.to_string_lossy().to_string())).unwrap_err();
+    assert_eq!(error.code, "BACKUP_FOLDER_UNAVAILABLE");
+    assert!(!missing.exists());
+
+    // An existing chosen folder is used as is.
+    let chosen = dir.join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let resolved = resolve_backup_folder(&db_path, Some(chosen.to_string_lossy().to_string())).unwrap();
+    assert_eq!(resolved, chosen);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_review_a1_old_schema_copy_is_migrated_before_replacement() {
+    let dir = temp_dir("a1-old-schema");
+    let db_path = dir.join("traceteam.db");
+    let live = make_database_with_employees(&db_path, 2);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let identity = read_identity(&live).unwrap();
+    drop(live);
+
+    // Build a real old copy: only migration 001 is applied, schema_version = 1.
+    let old_path = copies.join("traceteam-2026-11-01.db");
+    let old = Connection::open(&old_path).unwrap();
+    apply_single_migration_for_tests(&old, 1).unwrap();
+    old.execute(
+        "INSERT INTO meta(id, schema_version, dataset_id, generation_id, rev, as_of_day) VALUES (1, 1, 'ds-old', 'gen-old', 0, '2026-11-01')",
+        [],
+    )
+    .unwrap();
+    old.execute(
+        "INSERT INTO workspace_settings(id, jira_base_url, trash_retention_days, standard_workday_minutes, hide_children_of_discussed) VALUES (1, '', 30, 480, 1)",
+        [],
+    )
+    .unwrap();
+    drop(old);
+
+    let outcome = restore_database(&db_path, &old_path, &copies, &identity).unwrap();
+    assert!(outcome.safety_copy.is_file());
+    let restored = Connection::open(&db_path).unwrap();
+    let version: i64 = restored
+        .query_row("SELECT schema_version FROM meta WHERE id = 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, latest_version(), "восстановленная старая копия обновлена до текущей схемы");
+    let cycles_table: i64 = restored
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cycles'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cycles_table, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_sidecars_of_copies_are_not_listed_as_backups() {
+    let dir = temp_dir("sidecars-list");
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let name = "traceteam-manual-2026-12-07T10-30-00.db";
+    std::fs::write(copies.join(name), b"not a database").unwrap();
+    std::fs::write(copies.join(format!("{name}-wal")), b"").unwrap();
+    std::fs::write(copies.join(format!("{name}-shm")), b"shm").unwrap();
+    std::fs::write(copies.join("traceteam-safety-traceteam.db-shm"), b"shm").unwrap();
+    std::fs::write(copies.join(".traceteam-2026-12-07.db.tmp-wal"), b"").unwrap();
+
+    assert_eq!(classify(&format!("{name}-wal")), None);
+    assert_eq!(classify(&format!("{name}-shm")), None);
+    assert_eq!(classify("traceteam-safety-traceteam.db-shm"), None);
+    let listed: Vec<String> = list_backups(&copies).into_iter().map(|entry| entry.name).collect();
+    assert_eq!(listed, vec![name.to_string()]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t34_checking_a_copy_leaves_no_sidecar_files_in_the_backup_folder() {
+    let dir = temp_dir("sidecars-fs");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    configure(&conn).unwrap();
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    let entry = run_manual_backup(&conn, &copies, "2026-12-07T10-30-00").unwrap();
+    verify_database_file(&entry.path).unwrap();
+    verify_restore_source(&entry.path).unwrap();
+
+    let mut names: Vec<String> = std::fs::read_dir(&copies)
+        .unwrap()
+        .map(|item| item.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec!["traceteam-manual-2026-12-07T10-30-00.db".to_string()],
+        "после копии и проверки в папке копий не остаются -wal/-shm и временные файлы"
+    );
+
+    let identity = read_identity(&conn).unwrap();
+    drop(conn);
+    restore_database(&db_path, &entry.path, &copies, &identity).unwrap();
+    assert!(!dir.join(".traceteam.restore-wal").exists());
+    assert!(!dir.join(".traceteam.restore-shm").exists());
+    let after: Vec<String> = std::fs::read_dir(&copies)
+        .unwrap()
+        .map(|item| item.unwrap().file_name().to_string_lossy().to_string())
+        .into_iter()
+        .filter(|name| !name.starts_with("traceteam-safety-"))
+        .collect();
+    assert_eq!(after, vec!["traceteam-manual-2026-12-07T10-30-00.db".to_string()]);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -5,9 +5,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use traceteam_lib::sync::identity::{SecretStore, ServerIdentity};
 use traceteam_lib::sync::pairing::{
     fetch_manifest, pair_device, PairingPayload, SnapshotData, SyncState,
 };
+use traceteam_lib::sync::SyncError;
 
 const FIXTURE: &str = include_str!("../../tests/fixtures/contracts/workspace.json");
 
@@ -125,6 +127,129 @@ fn t06_pairing_refuses_invalid_used_expired_and_unpaired_clients() {
     assert_eq!(pair_device(&public_qr, None).unwrap_err().code, "INVALID_QR");
 
     server.stop();
+}
+
+/// An isolated file store of the identity secret for the restart check.
+struct FileStore(std::path::PathBuf);
+
+impl SecretStore for FileStore {
+    fn get(&self, _account: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        match std::fs::read(&self.0) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(SyncError::new("SECRET_STORE_UNAVAILABLE", e.to_string())),
+        }
+    }
+
+    fn set(&self, _account: &str, value: &[u8]) -> Result<(), SyncError> {
+        std::fs::write(&self.0, value)
+            .map_err(|e| SyncError::new("SECRET_STORE_UNAVAILABLE", e.to_string()))
+    }
+
+    fn delete(&self, _account: &str) -> Result<(), SyncError> {
+        let _ = std::fs::remove_file(&self.0);
+        Ok(())
+    }
+}
+
+#[test]
+fn t45_review_b2_revocation_is_persisted_and_storage_failure_is_reported() {
+    let dir = std::env::temp_dir().join(format!("traceteam-b2-revoke-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let good = dir.join("paired-devices.json");
+    let store = FileStore(dir.join("secret.bin"));
+
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let identity = ServerIdentity::load_or_generate_with_store(&dir, &store).expect("identity");
+    let server_id = identity.server_id.clone();
+    let snapshot = SnapshotData::from_workspace_json(FIXTURE).expect("fixture parses");
+    let clock_fn = clock.clone();
+    let state = Arc::new(
+        SyncState::with_identity(
+            snapshot.clone(),
+            identity,
+            Some(Box::new(move || clock_fn.load(Ordering::SeqCst))),
+        )
+        .expect("state"),
+    );
+    state.set_devices_path(good.clone());
+    let server = state.start_server("127.0.0.1:0").expect("server starts");
+    state.set_endpoint("127.0.0.1", server.addr.port());
+    let view = state.start_pairing();
+    let payload = PairingPayload::parse_qr(&view.qr).unwrap();
+    let paired = pair_device(&view.qr, Some(&server_id)).expect("pair");
+    assert!(paired.manifest().is_ok(), "the paired phone reads the manifest");
+
+    // The storage of the device list fails: the revocation is not confirmed,
+    // but the device is refused right away.
+    let blocker = dir.join("blocked");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    state.set_devices_path(blocker.join("paired-devices.json"));
+    let error = state
+        .revoke_device_checked(&paired.summary.device_id)
+        .unwrap_err();
+    assert_eq!(error.code, "DEVICE_STORE_FAILED");
+    assert_eq!(paired.manifest().unwrap_err().code, "DEVICE_REVOKED");
+
+    // After the storage returns the revoked state is written; a restart loads it.
+    state.set_devices_path(good.clone());
+    assert!(state
+        .revoke_device_checked(&paired.summary.device_id)
+        .expect("the revocation is persisted"));
+    drop(server);
+
+    let identity2 = ServerIdentity::load_or_generate_with_store(&dir, &store).expect("identity again");
+    let clock_fn = clock.clone();
+    let state2 = Arc::new(
+        SyncState::with_identity(
+            snapshot,
+            identity2,
+            Some(Box::new(move || clock_fn.load(Ordering::SeqCst))),
+        )
+        .expect("state again"),
+    );
+    state2.set_devices_path(good);
+    let server2 = state2.start_server("127.0.0.1:0").expect("server starts");
+    state2.set_endpoint("127.0.0.1", server2.addr.port());
+    let moved = paired.at_address("127.0.0.1".to_string(), server2.addr.port());
+    assert_eq!(moved.manifest().unwrap_err().code, "DEVICE_REVOKED");
+
+    // Diagnostics contain no secret and no key material.
+    let log = state.logs().join("\n");
+    assert!(!log.contains(&payload.secret));
+    assert!(!log.contains(&view.qr));
+    assert!(!log.contains(&paired.payload.secret));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t45_review_b2_pairing_is_not_confirmed_when_devices_cannot_be_saved() {
+    let dir = std::env::temp_dir().join(format!("traceteam-b2-pair-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let good = dir.join("paired-devices.json");
+    let blocker = dir.join("blocked");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    let state = state_with_clock(clock);
+    state.set_devices_path(blocker.join("paired-devices.json"));
+    let view = state.start_pairing();
+    let payload = PairingPayload::parse_qr(&view.qr).unwrap();
+    let error = state.pair_request(&payload.secret, Some("iPhone")).unwrap_err();
+    assert_eq!(error.code, "DEVICE_STORE_FAILED");
+    assert_eq!(state.devices().len(), 0, "the failed pairing is not kept in memory");
+
+    // The one-time code is released after the failed write and works once
+    // the storage is available again.
+    state.set_devices_path(good);
+    let response = state
+        .pair_request(&payload.secret, Some("iPhone"))
+        .expect("pairing succeeds after the storage is back");
+    assert!(!response.device_id.is_empty());
+    assert_eq!(state.pair_request(&payload.secret, Some("iPhone")).unwrap_err().code, "PAIR_USED");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

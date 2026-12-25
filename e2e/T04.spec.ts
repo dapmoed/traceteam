@@ -33,26 +33,37 @@ test('T04 two months grid has 61 day columns and sticky areas stay aligned', asy
     el.scrollLeft = 0;
   });
 
-  // No bars overlap within the same sub-row for any employee
-  const rows = page.locator('.employee-row');
-  const rowCount = await rows.count();
-  for (let i = 0; i < rowCount; i++) {
-    const bars = rows.nth(i).locator('.task-bar');
-    const count = await bars.count();
-    const boxes: Array<{ row: number; x: number; y: number; w: number; h: number }> = [];
-    for (let j = 0; j < count; j++) {
-      const b = bars.nth(j);
-      const box = await b.boundingBox();
-      const row = Number(await b.getAttribute('data-row'));
-      if (box) boxes.push({ row, x: box.x, y: box.y, w: box.width, h: box.height });
-    }
-    for (let a = 0; a < boxes.length; a++) {
-      for (let b = a + 1; b < boxes.length; b++) {
-        if (boxes[a].row !== boxes[b].row) continue;
-        const overlap = boxes[a].x < boxes[b].x + boxes[b].w && boxes[b].x < boxes[a].x + boxes[a].w;
+  // No bars overlap within the same sub-row for any employee. The geometry
+  // is read in one evaluate: hundreds of per-bar locator calls made this test
+  // the tail of a parallel run and pushed it over the 30 s timeout.
+  const barRows = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.employee-row')).map((row) =>
+      Array.from(row.querySelectorAll<HTMLElement>('.task-bar')).flatMap((bar) => {
+        const rect = bar.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return [];
+        return [
+          {
+            row: Number(bar.getAttribute('data-row')),
+            start: bar.getAttribute('data-start'),
+            end: bar.getAttribute('data-end'),
+            x: rect.x,
+            y: rect.y,
+            w: rect.width,
+            h: rect.height,
+          },
+        ];
+      }),
+    ),
+  );
+  for (let i = 0; i < barRows.length; i++) {
+    const bars = barRows[i];
+    for (let a = 0; a < bars.length; a++) {
+      for (let b = a + 1; b < bars.length; b++) {
+        if (bars[a].row !== bars[b].row) continue;
+        const overlap = bars[a].x < bars[b].x + bars[b].w && bars[b].x < bars[a].x + bars[a].w;
         expect(
           overlap,
-          `bars overlap in row ${i} sub-row ${boxes[a].row}: ${JSON.stringify(boxes[a])} vs ${JSON.stringify(boxes[b])} | ${await bars.nth(a).getAttribute('data-start')} ${await bars.nth(a).getAttribute('data-end')} / ${await bars.nth(b).getAttribute('data-start')} ${await bars.nth(b).getAttribute('data-end')}`,
+          `bars overlap in row ${i} sub-row ${bars[a].row}: ${JSON.stringify({ row: bars[a].row, x: bars[a].x, y: bars[a].y, w: bars[a].w, h: bars[a].h })} vs ${JSON.stringify({ row: bars[b].row, x: bars[b].x, y: bars[b].y, w: bars[b].w, h: bars[b].h })} | ${bars[a].start} ${bars[a].end} / ${bars[b].start} ${bars[b].end}`,
         ).toBe(false);
       }
     }

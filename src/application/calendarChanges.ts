@@ -1,7 +1,7 @@
 /** Availability changes and the replan of the affected work (T25, §6). */
-import type { Cycle, DateOnly, ID, Workspace } from '../domain/model';
+import type { Cycle, DateOnly, ID, ImportedDay, Period, Workspace } from '../domain/model';
 import { addDays, eachDay, sortPeriods } from '../domain/model';
-import { nextWorkday } from '../domain/calendar';
+import { capacity, effectiveCalendar, nextWorkday } from '../domain/calendar';
 import { assertValidPeriods, materializePeriods } from '../domain/schedule';
 
 export interface AvailabilityChange {
@@ -164,6 +164,111 @@ export function previewReplan(ws: Workspace, changes: AvailabilityChange[]): Rep
     }
   }
   return { moves, conflicts };
+}
+
+export interface CalendarImportConflict extends ReplanConflict {
+  /** Period bounds before the calendar change. */
+  beforePeriods: Period[];
+  /** Recalculated bounds; null when the work cannot be moved. */
+  afterPeriods: Period[] | null;
+}
+
+export interface CalendarImportPlan {
+  calendar: Workspace['calendar'];
+  conflicts: CalendarImportConflict[];
+  moves: ReplanPlan['moves'];
+}
+
+/** Calendar with the import layer of one year replaced by the new days. */
+export function calendarWithImportDays(
+  ws: Workspace,
+  year: number,
+  days: ImportedDay[],
+  source = 'xmlcalendar.ru',
+): Workspace['calendar'] {
+  const imports: Record<string, ImportedDay> = {};
+  for (const [day, value] of Object.entries(ws.calendar.imports ?? {})) {
+    if (value.year === year || day.startsWith(`${year}-`)) continue;
+    imports[day] = value;
+  }
+  for (const day of days) {
+    if (day.day.slice(0, 4) !== String(year)) continue;
+    imports[day.day] = { ...day, year, source: day.source || source };
+  }
+  return { ...ws.calendar, imports };
+}
+
+/**
+ * Preview of the calendar change: open works that lose a working day are shown
+ * with the previous and recalculated bounds. Only the selected works are moved
+ * by the import command (C5).
+ */
+export function previewCalendarImport(
+  ws: Workspace,
+  year: number,
+  days: ImportedDay[],
+  source = 'xmlcalendar.ru',
+): CalendarImportPlan {
+  const calendar = calendarWithImportDays(ws, year, days, source);
+  const oldCal = effectiveCalendar(ws);
+  const newCal = effectiveCalendar({ ...ws, calendar });
+  const conflicts: CalendarImportConflict[] = [];
+  const moves: ReplanPlan['moves'] = [];
+
+  for (const atomic of ws.atomics) {
+    if (atomic.status === 'closed') continue;
+    const task = ws.tasks.find((t) => t.id === atomic.taskId);
+    if (!task || task.trashGroupId) continue;
+    const cycle = currentCycle(ws, atomic.taskId);
+    if (!cycle || cycle.closedOn || !cycle.employeeId || cycle.periods.length === 0) continue;
+    if (ws.cycles.some((c) => c.taskId === atomic.taskId && c.sequence > cycle.sequence)) continue;
+    const employeeId = cycle.employeeId;
+    const employee = ws.employees.find((e) => e.id === employeeId);
+    const affected: DateOnly[] = [];
+    for (const period of cycle.periods) {
+      for (const day of eachDay(period.start, period.end)) {
+        if (capacity(oldCal, employeeId, day) > 0 && capacity(newCal, employeeId, day) === 0) {
+          affected.push(day);
+        }
+      }
+    }
+    if (affected.length === 0) continue;
+    affected.sort();
+    const grabbedDay = affected[0];
+    const to = affected[affected.length - 1];
+    const beforePeriods = cycle.periods.map((p) => ({ ...p }));
+    try {
+      const suggestedDay = nextWorkday(newCal, employeeId, addDays(to, 1));
+      const shifted = shiftAfterAbsence(cycle, employeeId, grabbedDay, to, newCal);
+      moves.push({ taskId: task.id, employeeId, grabbedDay, to, targetDay: suggestedDay });
+      conflicts.push({
+        taskId: task.id,
+        taskTitle: task.title,
+        employeeId,
+        employeeName: employee?.fullName ?? employeeId,
+        day: grabbedDay,
+        suggestedDay,
+        resolvable: true,
+        message: `Работа «${task.title}» переносится на ${suggestedDay}`,
+        beforePeriods,
+        afterPeriods: shifted.periods.map((p) => ({ ...p })),
+      });
+    } catch {
+      conflicts.push({
+        taskId: task.id,
+        taskTitle: task.title,
+        employeeId,
+        employeeName: employee?.fullName ?? employeeId,
+        day: grabbedDay,
+        suggestedDay: null,
+        resolvable: false,
+        message: `Нет рабочего дня для переноса работы «${task.title}»`,
+        beforePeriods,
+        afterPeriods: null,
+      });
+    }
+  }
+  return { calendar, conflicts, moves };
 }
 
 /** Cycles of the employee that have no plan at all (nothing to move). */

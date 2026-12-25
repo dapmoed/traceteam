@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../../src/dev/demo';
-import { createFakeAdapter } from '../../src/dev/fakeAdapter';
+import { applyWritesToWorkspace, createFakeAdapter } from '../../src/dev/fakeAdapter';
+import { cloneWs } from '../../src/domain/model';
 import { WorkspaceStore } from '../../src/application/store';
-import { Autosave, describeSaveState } from '../../src/application/autosave';
-import { err, ok } from '../../src/application/contracts';
+import { Autosave, describeSaveState, flushAutosaves } from '../../src/application/autosave';
+import { err, ok, type ChangeSet } from '../../src/application/contracts';
 import type { WorkspaceAdapter } from '../../src/application/store';
 
 function setup(hooks: Parameters<typeof createFakeAdapter>[1] = {}) {
@@ -123,6 +124,38 @@ describe('T08 store and autosave', () => {
     expect(finalTask.description).toBe('изменено извне');
   });
 
+  it('T08 review retry of a saved field does not reuse the consumed operation id', async () => {
+    let fail = false;
+    const { taskA, auto, adapter } = setup({
+      failApply: () => (fail ? { code: 'DISK_FULL', message: 'Нет места на диске', retryable: true } : null),
+    });
+    auto.set('task', taskA.id, 'title', 'Первое имя');
+    expect((await auto.flush()).ok).toBe(true);
+    auto.set('task', taskA.id, 'description', 'Первое описание', { immediate: true });
+    expect((await auto.flush()).ok).toBe(true);
+    const revisionBefore = adapter.ws().rev;
+
+    fail = true;
+    auto.set('task', taskA.id, 'title', 'Черновик при ошибке');
+    const failed = await auto.flush();
+    expect(failed.ok).toBe(false);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('error');
+
+    fail = false;
+    const [titleRetry, descriptionRetry] = await Promise.all([
+      auto.retry('task', taskA.id, 'title'),
+      auto.retry('task', taskA.id, 'description'),
+    ]);
+    expect(titleRetry.ok).toBe(true);
+    expect(descriptionRetry.ok).toBe(true);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('saved');
+    expect(auto.getState('task', taskA.id, 'description')).toBe('saved');
+    expect(adapter.ws().rev).toBe(revisionBefore + 1);
+    expect(adapter.ws().tasks.find((t) => t.id === taskA.id)!.title).toBe('Черновик при ошибке');
+    expect(adapter.ws().tasks.find((t) => t.id === taskA.id)!.description).toBe('Первое описание');
+    auto.dispose();
+  });
+
   it('T08 store updates never clobber an unsaved field and flush waits for queued saves', async () => {
     const { taskA, auto, store, adapter } = setup({ delay: (call) => (call === 1 ? 20 : 0) });
     auto.set('task', taskA.id, 'title', 'Черновик заголовка');
@@ -225,5 +258,204 @@ describe('T08 store and autosave', () => {
     const res = await auto.flush();
     expect(res).toEqual(err({ code: 'DISK_FULL', message: 'Диск заполнен', retryable: true }));
     expect(ok(undefined).ok).toBe(true);
+  });
+
+  it('T08 review lost response after commit repeats the identical ChangeSet with one revision', async () => {
+    const ws0 = makeDemo(42, '2026-12-09');
+    const taskA = ws0.tasks.find((t) => t.jiraKey === 'TT-127')!;
+    let lost = true;
+    const base = createFakeAdapter(ws0, {
+      loseResponse: () => (lost ? { code: 'TIMEOUT', message: 'Ответ не получен', retryable: true } : null),
+    });
+    const attempts: ChangeSet[] = [];
+    const adapter: WorkspaceAdapter = {
+      async readWorkspace() {
+        return base.readWorkspace();
+      },
+      async applyChanges(input) {
+        attempts.push(input);
+        return base.applyChanges(input);
+      },
+    };
+    const store = new WorkspaceStore(adapter, ws0);
+    const auto = new Autosave(store, { delayMs: 15 });
+    const revisionBefore = base.ws().rev;
+    const eventsBefore = base.ws().events.length;
+
+    auto.set('task', taskA.id, 'title', 'После обрыва');
+    const failed = await auto.flush();
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.message).toBe('Ответ не получен');
+    expect(auto.getState('task', taskA.id, 'title')).toBe('error');
+    expect(auto.resolve('task', taskA.id, 'title', taskA.title)).toBe('После обрыва');
+    // The change was committed once even though the response was lost.
+    expect(base.calls).toHaveLength(1);
+    expect(base.ws().rev).toBe(revisionBefore + 1);
+    expect(base.ws().events.length).toBe(eventsBefore + 1);
+
+    lost = false;
+    const retried = await auto.retry('task', taskA.id, 'title');
+    expect(retried.ok).toBe(true);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].operationId).toBe(attempts[0].operationId);
+    expect(attempts[1]).toEqual(attempts[0]);
+    expect(attempts[1]).toBe(attempts[0]);
+    // No second revision and no second event.
+    expect(base.calls).toHaveLength(1);
+    expect(base.ws().rev).toBe(revisionBefore + 1);
+    expect(base.ws().events.length).toBe(eventsBefore + 1);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('saved');
+    expect(base.ws().tasks.find((t) => t.id === taskA.id)!.title).toBe('После обрыва');
+    auto.dispose();
+  });
+
+  it('T08 review read failure after commit is separate from write failure and keeps one revision', async () => {
+    const ws0 = makeDemo(42, '2026-12-09');
+    const taskA = ws0.tasks.find((t) => t.jiraKey === 'TT-127')!;
+    let failRead = true;
+    const base = createFakeAdapter(ws0, {
+      failRead: () => (failRead ? { code: 'READ_FAILED', message: 'Не удалось прочитать данные' } : null),
+    });
+    const attempts: ChangeSet[] = [];
+    const adapter: WorkspaceAdapter = {
+      async readWorkspace() {
+        return base.readWorkspace();
+      },
+      async applyChanges(input) {
+        attempts.push(input);
+        return base.applyChanges(input);
+      },
+    };
+    const store = new WorkspaceStore(adapter, ws0);
+    const auto = new Autosave(store, { delayMs: 15 });
+    const revisionBefore = base.ws().rev;
+
+    auto.set('task', taskA.id, 'title', 'Сбой чтения');
+    const failed = await auto.flush();
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe('RELOAD_FAILED');
+      expect(failed.error.retryable).toBe(true);
+      expect(failed.error.message).toContain('сохранено');
+    }
+    expect(base.calls).toHaveLength(1);
+    expect(base.ws().rev).toBe(revisionBefore + 1);
+    // The store's displayed state is stale, but the draft is still available.
+    expect(store.getWorkspace().rev).toBe(revisionBefore);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('error');
+    expect(auto.resolve('task', taskA.id, 'title', taskA.title)).toBe('Сбой чтения');
+
+    failRead = false;
+    const retried = await auto.retry('task', taskA.id, 'title');
+    expect(retried.ok).toBe(true);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].operationId).toBe(attempts[0].operationId);
+    expect(attempts[1]).toBe(attempts[0]);
+    expect(base.calls).toHaveLength(1);
+    expect(base.ws().rev).toBe(revisionBefore + 1);
+    expect(store.getWorkspace().rev).toBe(revisionBefore + 1);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('saved');
+    auto.dispose();
+  });
+
+  it('T08 review stale revision reloads workspace automatically and keeps the draft for retry', async () => {
+    const { taskA, auto, adapter, store } = setup();
+    const external = await adapter.applyChanges({
+      operationId: 'external-review-1',
+      generationId: adapter.ws().generationId,
+      expectedRev: adapter.ws().rev,
+      meetingId: null,
+      writes: [{ entity: 'task', op: 'upsert', id: taskA.id, data: { ...taskA, description: 'изменено извне' } }],
+      changes: [],
+      at: new Date().toISOString(),
+      day: '2026-12-09',
+    });
+    expect(external.ok).toBe(true);
+
+    auto.set('task', taskA.id, 'title', 'После конфликта');
+    const failed = await auto.flush();
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.code).toBe('STALE_REVISION');
+    // The store already shows the fresh data, while the draft stays for an explicit retry.
+    const fresh = store.getWorkspace();
+    const freshTask = fresh.tasks.find((t) => t.id === taskA.id)!;
+    expect(freshTask.description).toBe('изменено извне');
+    expect(fresh.rev).toBe(adapter.ws().rev);
+    expect(auto.getState('task', taskA.id, 'title')).toBe('error');
+    expect(auto.resolve('task', taskA.id, 'title', freshTask.title)).toBe('После конфликта');
+
+    const retried = await auto.retry('task', taskA.id, 'title');
+    expect(retried.ok).toBe(true);
+    const finalTask = adapter.ws().tasks.find((t) => t.id === taskA.id)!;
+    expect(finalTask.title).toBe('После конфликта');
+    expect(finalTask.description).toBe('изменено извне');
+    auto.dispose();
+  });
+
+  it('T08 review restore waits for idle, blocks commands and allows the next write in a new generation', async () => {
+    const ws0 = makeDemo(42, '2026-12-09');
+    const taskA = ws0.tasks.find((t) => t.jiraKey === 'TT-127')!;
+    let current = cloneWs(ws0);
+    const calls: ChangeSet[] = [];
+    let delayNext = false;
+    const adapter: WorkspaceAdapter = {
+      async readWorkspace() {
+        return ok(cloneWs(current));
+      },
+      async applyChanges(input) {
+        if (input.generationId !== current.generationId) {
+          return err({ code: 'GENERATION_MISMATCH', message: 'Поколение данных изменилось', retryable: true });
+        }
+        if (delayNext) {
+          delayNext = false;
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        if (input.expectedRev !== current.rev) {
+          return err({ code: 'STALE_REVISION', message: 'Данные изменились', retryable: true });
+        }
+        current = applyWritesToWorkspace(current, input);
+        calls.push(input);
+        return ok({ operationId: input.operationId, generationId: current.generationId, rev: current.rev });
+      },
+    };
+    const store = new WorkspaceStore(adapter, cloneWs(ws0));
+
+    // A change accepted before the restore is in flight and must finish before maintenance ends.
+    delayNext = true;
+    const inflight = store.dispatch({ type: 'setField', entity: 'task', id: taskA.id, field: 'description', value: 'до восстановления' });
+    const begun = store.beginMaintenance();
+    // New commands during the restore are rejected before reaching the adapter.
+    const blocked = await store.dispatch({ type: 'setField', entity: 'task', id: taskA.id, field: 'title', value: 'Во время восстановления' });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.error.code).toBe('MAINTENANCE');
+    await begun;
+    expect((await inflight).ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].generationId).toBe(ws0.generationId);
+
+    // Simulate the restore: the database file now has a new generation and a low revision.
+    current = { ...cloneWs(ws0), generationId: 'gen-restored', rev: 1 };
+    const reloaded = await store.reload();
+    expect(reloaded.ok).toBe(true);
+    expect(store.getWorkspace().generationId).toBe('gen-restored');
+    store.endMaintenance();
+
+    const next = await store.dispatch({ type: 'setField', entity: 'task', id: taskA.id, field: 'title', value: 'После восстановления' });
+    expect(next.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].generationId).toBe('gen-restored');
+    expect(calls[1].expectedRev).toBe(1);
+    expect(current.tasks.find((t) => t.id === taskA.id)!.title).toBe('После восстановления');
+  });
+
+  it('T08 review active autosave drafts are flushed before maintenance begins', async () => {
+    const { taskA, auto, adapter } = setup();
+    auto.set('task', taskA.id, 'title', 'Черновик перед восстановлением');
+    expect(adapter.calls).toHaveLength(0);
+    const flushed = await flushAutosaves();
+    expect(flushed.ok).toBe(true);
+    expect(adapter.ws().tasks.find((t) => t.id === taskA.id)!.title).toBe('Черновик перед восстановлением');
+    expect(auto.getState('task', taskA.id, 'title')).toBe('saved');
+    auto.dispose();
   });
 });

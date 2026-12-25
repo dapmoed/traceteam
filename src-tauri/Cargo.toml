@@ -32,6 +32,14 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 mdns-sd = { version = "0.23", default-features = false }
 
+# System secret storage (design §7): the private key of the LAN server lives in
+# the OS keychain / Credential Manager, never in the settings files.
+[target.'cfg(target_os = "ios")'.dependencies]
+traceteam-qr-scan = { path = "ios-qr" }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

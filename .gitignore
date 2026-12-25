@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-e2e/
 dist-ssr/
 *.local
 .DS_Store
@@ -11,3 +12,6 @@ test-results/
 coverage/
 *.log
 docs/superpowers/plans/evidence/*.tmp
+src-tauri/ios-qr/.tauri/
+src-tauri/ios-qr/ios/.build/
+src-tauri/ios-qr/permissions/

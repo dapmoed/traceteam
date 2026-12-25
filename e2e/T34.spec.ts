@@ -132,3 +132,49 @@ test('T34 a missed copy is made up by one catch-up copy', async ({ page }) => {
   // Exactly one catch-up copy: the copy of the previous day.
   await expect(page.getByTestId('backup-list').getByRole('listitem')).toHaveCount(3);
 });
+
+test('T34 a daily copy is made at start-up without visiting the settings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    if (window.localStorage.getItem('traceteam.demo.backups')) return;
+    const day = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - offset);
+      return date.toISOString().slice(0, 10);
+    };
+    const copies = [2, 3].map((offset) => ({
+      name: `traceteam-${day(offset)}.db`,
+      kind: 'daily',
+      size: 524288,
+      path: `/Демо/копии/traceteam-${day(offset)}.db`,
+    }));
+    window.localStorage.setItem('traceteam.demo.backups', JSON.stringify(copies));
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('workspace-demo')).toBeAttached();
+  // The scheduler of the application lifecycle makes one catch-up copy
+  // without opening the settings screen.
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        try {
+          return (JSON.parse(localStorage.getItem('traceteam.demo.backups') || '[]') as unknown[]).length;
+        } catch {
+          return -1;
+        }
+      }),
+    )
+    .toBe(3);
+  // The next start on the same day makes no second copy.
+  await page.reload();
+  await expect(page.getByTestId('workspace-demo')).toBeAttached();
+  await page.waitForTimeout(300);
+  const countAfterReload = await page.evaluate(() => {
+    try {
+      return (JSON.parse(localStorage.getItem('traceteam.demo.backups') || '[]') as unknown[]).length;
+    } catch {
+      return -1;
+    }
+  });
+  expect(countAfterReload).toBe(3);
+});

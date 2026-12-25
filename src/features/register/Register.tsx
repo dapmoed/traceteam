@@ -19,6 +19,7 @@ import { TreeGrid } from './TreeGrid';
 import {
   DEFAULT_REGISTER_PREFS,
   REGISTER_COLUMNS,
+  TITLE_MIN_WIDTH,
   clampColumnWidth,
   effectiveColumnWidth,
   loadRegisterPrefs,
@@ -64,6 +65,9 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
   const createButtonRef = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<{ state: 'idle' | 'saving' | 'saved' | 'error'; message?: string }>({
+    state: 'idle',
+  });
 
   useEffect(() => {
     saveRegisterPrefs(prefs);
@@ -117,9 +121,10 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
   );
 
   const handleResize = useCallback((id: RegisterColumnId, width: number) => {
+    const clamped = clampColumnWidth(width);
     setPrefs((prev) => ({
       ...prev,
-      widths: { ...prev.widths, [id]: clampColumnWidth(width) },
+      widths: { ...prev.widths, [id]: id === 'title' ? Math.max(TITLE_MIN_WIDTH, clamped) : clamped },
     }));
   }, []);
 
@@ -133,11 +138,26 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
   }, []);
 
   const handleEdit = useCallback(
-    (taskId: string, field: 'title' | 'jiraKey', value: string) => {
-      if (!dispatch) return;
-      void dispatch({ type: 'setField', entity: 'task', id: taskId, field, value }).then((res) => {
-        setNotice(res.ok ? null : res.error.message);
-      });
+    async (taskId: string, field: 'title' | 'jiraKey', value: string): Promise<boolean> => {
+      if (!dispatch) return false;
+      setSaveState({ state: 'saving' });
+      // An empty optional Jira key clears the field; an empty title is sent to
+      // the command layer and rejected with a validation error.
+      const payload = field === 'jiraKey' && value.trim() === '' ? null : value;
+      let res: Result<{ rev: number }>;
+      try {
+        res = await dispatch({ type: 'setField', entity: 'task', id: taskId, field, value: payload });
+      } catch {
+        res = { ok: false, error: { code: 'DISPATCH_FAILED', message: 'Не удалось выполнить сохранение', retryable: true } };
+      }
+      if (res.ok) {
+        setSaveState({ state: 'saved' });
+        setNotice(null);
+        return true;
+      }
+      setSaveState({ state: 'error', message: res.error.message });
+      setNotice(res.error.message);
+      return false;
     },
     [dispatch],
   );
@@ -145,10 +165,24 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
   const handleDelete = useCallback(
     (taskId: string) => {
       if (!dispatch) return;
-      void dispatch({ type: 'deleteTask', taskId }).then((res) => {
-        setNotice(res.ok ? 'Задача перемещена в корзину' : res.error.message);
-        if (res.ok) setPrefs((prev) => ({ ...prev, selectedTaskId: null }));
-      });
+      setSaveState({ state: 'saving' });
+      void dispatch({ type: 'deleteTask', taskId }).then(
+        (res) => {
+          if (res.ok) {
+            setSaveState({ state: 'saved' });
+            setNotice('Задача перемещена в корзину');
+            setPrefs((prev) => ({ ...prev, selectedTaskId: null }));
+          } else {
+            setSaveState({ state: 'error', message: res.error.message });
+            setNotice(res.error.message);
+          }
+        },
+        () => {
+          const message = 'Не удалось выполнить сохранение';
+          setSaveState({ state: 'error', message });
+          setNotice(message);
+        },
+      );
     },
     [dispatch],
   );
@@ -446,8 +480,19 @@ export function Register({ ws, dispatch, onGoToPlanner }: RegisterProps) {
         </span>
         <span>Двойной щелчок открывает карточку</span>
         <span className="register-footer-spacer" />
-        <span className="register-footer-saved" data-testid="register-footer-saved">
-          Изменения сохранены
+        <span
+          className={`register-footer-saved${saveState.state === 'error' ? ' is-error' : ''}`}
+          data-testid="register-footer-saved"
+          data-state={saveState.state}
+          role={saveState.state === 'error' ? 'alert' : 'status'}
+        >
+          {saveState.state === 'saving'
+            ? 'Сохранение…'
+            : saveState.state === 'error'
+              ? (saveState.message ?? 'Ошибка сохранения')
+              : saveState.state === 'saved'
+                ? 'Изменения сохранены'
+                : 'Нет несохранённых изменений'}
         </span>
       </div>
 

@@ -3,6 +3,7 @@ import { makeDemo } from '../../src/dev/demo';
 import { deadlineReport, shiftInWorkdays } from '../../src/domain/deadlineReport';
 import { reportFilter } from '../../src/domain/reportFilter';
 import { comparePeriods, makeReport } from '../../src/domain/statistics';
+import { stateAt } from '../../src/domain/reportState';
 import type { Composite, DateOnly, Task, Workspace } from '../../src/domain/model';
 
 const demo = () => makeDemo(42, '2026-12-09');
@@ -183,6 +184,41 @@ describe('T30 obligations to the customer', () => {
     expect(tt112.deadline).toBe('2026-12-05');
     expect(tt112.initialDeadline).toBe('2026-12-05');
     expect(tt112.metCurrent).toBe(false);
+  });
+
+  it('T30 correcting the close date 31 January to 1 February changes only the deadline selection', () => {
+    const ws = makeDeadlineWorkspace();
+    ws.composites = ws.composites.map((c) =>
+      c.taskId === 'tt-109'
+        ? { ...c, closedOn: '2026-01-31', correctedClosedOn: '2026-01-31', deadline: '2026-02-01', deadlineAtClose: '2026-02-01' }
+        : c,
+    );
+    const january = reportFilter({ from: '2026-01-01', to: '2026-01-31' });
+    const february = reportFilter({ from: '2026-02-01', to: '2026-02-28' });
+    const janDeadlinesBefore = deadlineReport(ws, january);
+    const febDeadlinesBefore = deadlineReport(ws, february);
+    expect(janDeadlinesBefore.closedCount).toBe(1);
+    expect(febDeadlinesBefore.closedCount).toBe(0);
+    const janReportBefore = makeReport(ws, january);
+    const febReportBefore = makeReport(ws, february);
+    const janStateBefore = stateAt(ws, '2026-01-31');
+    const febStateBefore = stateAt(ws, '2026-02-01');
+    const eventsBefore = JSON.stringify(ws.events);
+
+    ws.composites = ws.composites.map((c) =>
+      c.taskId === 'tt-109' ? { ...c, correctedClosedOn: '2026-02-01' } : c,
+    );
+    const janDeadlinesAfter = deadlineReport(ws, january);
+    const febDeadlinesAfter = deadlineReport(ws, february);
+    expect(janDeadlinesAfter.closedCount).toBe(0);
+    expect(febDeadlinesAfter.closedCount).toBe(1);
+    expect(febDeadlinesAfter.onTimeCurrent).toBe(1);
+    // The report, the state and the event journal are not rewritten.
+    expect(makeReport(ws, january)).toEqual(janReportBefore);
+    expect(makeReport(ws, february)).toEqual(febReportBefore);
+    expect(stateAt(ws, '2026-01-31')).toEqual(janStateBefore);
+    expect(stateAt(ws, '2026-02-01')).toEqual(febStateBefore);
+    expect(JSON.stringify(ws.events)).toBe(eventsBefore);
   });
 
   it('T30 the comparison of the periods shows the absolute difference with an empty base', () => {

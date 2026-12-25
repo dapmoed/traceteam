@@ -13,7 +13,9 @@
 import { makeEmptyWorkspace } from '../../src/dev/empty';
 import { createFakeAdapter } from '../../src/dev/fakeAdapter';
 import { WorkspaceStore } from '../../src/application/store';
-import type { Command } from '../../src/application/contracts';
+import type { ApplyChangesResult, ChangeSet, Command } from '../../src/application/contracts';
+import type { WorkspaceAdapter } from '../../src/application/store';
+import type { Result } from '../../src/application/contracts';
 import type { Workspace } from '../../src/domain/model';
 import { previewReplan } from '../../src/application/calendarChanges';
 
@@ -111,10 +113,14 @@ export interface AcceptanceIds {
   parentId: string;
 }
 
+export interface RecordingAdapter extends WorkspaceAdapter {
+  calls: ChangeSet[];
+}
+
 export interface AcceptanceRun {
   ws: Workspace;
   ids: AcceptanceIds;
-  adapter: ReturnType<typeof createFakeAdapter>;
+  adapter: RecordingAdapter;
   /** Количество применённых команд — «потерянных» и «двойных» быть не должно. */
   ops: number;
   /** Состояние сразу после назначения работ: три периода пересекаются. */
@@ -124,9 +130,25 @@ export interface AcceptanceRun {
 /**
  * Выполняет сценарий приёмки через прикладной слой (те же команды, что и интерфейс).
  */
-export async function runAcceptanceScenario(): Promise<AcceptanceRun> {
-  const initial = makeEmptyWorkspace(ACC_TODAY);
-  const adapter = createFakeAdapter(initial);
+export async function runAcceptanceScenario(adapterOverride?: WorkspaceAdapter): Promise<AcceptanceRun> {
+  let initial: Workspace;
+  if (adapterOverride) {
+    const read = await adapterOverride.readWorkspace();
+    if (!read.ok) throw new Error(`Не удалось прочитать начальное состояние: ${read.error.message}`);
+    initial = read.value;
+  } else {
+    initial = makeEmptyWorkspace(ACC_TODAY);
+  }
+  const base = adapterOverride ?? createFakeAdapter(initial);
+  const calls: ChangeSet[] = [];
+  const adapter: RecordingAdapter = {
+    calls,
+    readWorkspace: () => base.readWorkspace(),
+    applyChanges: (input: ChangeSet): Promise<Result<ApplyChangesResult>> => {
+      calls.push(input);
+      return base.applyChanges(input);
+    },
+  };
   const store = new WorkspaceStore(adapter, initial);
   let minute = 0;
   const dispatch = async (command: Command): Promise<void> => {

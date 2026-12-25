@@ -305,6 +305,205 @@ fn the_name_of_a_file_without_a_path_is_accepted() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Names of the files in the folder without hidden temporary or backup files.
+fn visible_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn t13_review_c4_cell_error_is_reported_and_previous_set_is_kept() {
+    let dir = std::env::temp_dir().join(format!("traceteam-export-c4-cell-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Реестр задач.csv"), "старый csv\r\n").unwrap();
+    std::fs::write(dir.join("TraceTeam-2026-12-07_2026-12-13.xlsx"), "старая книга").unwrap();
+
+    let long_text = "я".repeat(40_000);
+    let files = vec![
+        ExportFileDto {
+            name: "Реестр задач.csv".into(),
+            format: "csv".into(),
+            content: Some("новый csv\r\n".into()),
+            sheets: None,
+        },
+        ExportFileDto {
+            name: "TraceTeam-2026-12-07_2026-12-13.xlsx".into(),
+            format: "xlsx".into(),
+            content: None,
+            sheets: Some(vec![sheet(
+                "Загрузка сотрудников",
+                &["Сотрудник", "Примечание"],
+                vec![vec![Some(json!("Иванов Илья")), Some(json!(long_text))]],
+            )]),
+        },
+    ];
+
+    let error = write_export(&dir, &files).unwrap_err();
+    assert_eq!(error.code, "EXPORT_WRITE_FAILED");
+    assert!(
+        error.message.contains("Загрузка сотрудников"),
+        "the message names the sheet: {}",
+        error.message
+    );
+    assert!(
+        error.message.contains("TraceTeam-2026-12-07_2026-12-13.xlsx"),
+        "the message names the file: {}",
+        error.message
+    );
+    // The previous set is intact, no new or temporary files are left.
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Реестр задач.csv")).unwrap(),
+        "старый csv\r\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("TraceTeam-2026-12-07_2026-12-13.xlsx")).unwrap(),
+        "старая книга"
+    );
+    let names = visible_names(&dir);
+    assert_eq!(names.len(), 2, "unexpected files: {names:?}");
+    assert!(!names.iter().any(|name| name.ends_with(".part") || name.ends_with(".bak")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t13_review_c4_failure_of_second_file_rolls_back_the_first() {
+    let dir = std::env::temp_dir().join(format!("traceteam-export-c4-second-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Реестр задач.csv"), "старый csv\r\n").unwrap();
+    // The second name is occupied by a folder, so the replacement fails.
+    let blocked = dir.join("Загрузка сотрудников.csv");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(blocked.join("keep.txt"), "keep").unwrap();
+
+    let files = vec![
+        ExportFileDto {
+            name: "Реестр задач.csv".into(),
+            format: "csv".into(),
+            content: Some("новый csv\r\n".into()),
+            sheets: None,
+        },
+        ExportFileDto {
+            name: "Загрузка сотрудников.csv".into(),
+            format: "csv".into(),
+            content: Some("новая загрузка\r\n".into()),
+            sheets: None,
+        },
+    ];
+
+    let error = write_export(&dir, &files).unwrap_err();
+    assert_eq!(error.code, "EXPORT_WRITE_FAILED");
+    assert!(
+        error.message.contains("Загрузка сотрудников.csv"),
+        "the message names the file: {}",
+        error.message
+    );
+    // The first file is restored, the folder of the second name is untouched.
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Реестр задач.csv")).unwrap(),
+        "старый csv\r\n"
+    );
+    assert!(blocked.is_dir());
+    assert_eq!(std::fs::read_to_string(blocked.join("keep.txt")).unwrap(), "keep");
+    let names = visible_names(&dir);
+    assert_eq!(names, vec!["Загрузка сотрудников.csv", "Реестр задач.csv"], "unexpected files: {names:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t13_review_c4_preparation_failure_keeps_previous_set() {
+    let dir = std::env::temp_dir().join(format!("traceteam-export-c4-prep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Реестр задач.csv"), "старый csv\r\n").unwrap();
+    std::fs::write(dir.join("Загрузка сотрудников.csv"), "старая загрузка\r\n").unwrap();
+    // The temporary name of the second file is occupied by a folder.
+    let blocker = dir.join(".Загрузка сотрудников.csv.part");
+    std::fs::create_dir_all(&blocker).unwrap();
+    std::fs::write(blocker.join("keep.txt"), "keep").unwrap();
+
+    let files = vec![
+        ExportFileDto {
+            name: "Реестр задач.csv".into(),
+            format: "csv".into(),
+            content: Some("новый csv\r\n".into()),
+            sheets: None,
+        },
+        ExportFileDto {
+            name: "Загрузка сотрудников.csv".into(),
+            format: "csv".into(),
+            content: Some("новая загрузка\r\n".into()),
+            sheets: None,
+        },
+    ];
+
+    let error = write_export(&dir, &files).unwrap_err();
+    assert_eq!(error.code, "EXPORT_WRITE_FAILED");
+    assert!(
+        error.message.contains("Загрузка сотрудников.csv"),
+        "the message names the file: {}",
+        error.message
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Реестр задач.csv")).unwrap(),
+        "старый csv\r\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Загрузка сотрудников.csv")).unwrap(),
+        "старая загрузка\r\n"
+    );
+    // No temporary file of the first file and no backup are left.
+    let leftovers: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| name != ".Загрузка сотрудников.csv.part" && (name.ends_with(".part") || name.ends_with(".bak")))
+        .collect();
+    assert!(leftovers.is_empty(), "unexpected temporary files: {leftovers:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t13_review_c4_existing_set_is_replaced_after_all_files_are_prepared() {
+    let dir = std::env::temp_dir().join(format!("traceteam-export-c4-replace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Реестр задач.csv"), "старый csv с личным текстом").unwrap();
+    std::fs::write(dir.join("TraceTeam-2026-12-07_2026-12-13.xlsx"), "старая книга").unwrap();
+
+    let paths = write_export(&dir, &export_files()).unwrap();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|path| Path::new(path).is_file()));
+    let names = visible_names(&dir);
+    assert_eq!(names.len(), 2, "unexpected files: {names:?}");
+    assert!(!names.iter().any(|name| name.ends_with(".part") || name.ends_with(".bak")));
+
+    // The replaced CSV holds the new values and no old text.
+    let csv = std::fs::read_to_string(dir.join("Реестр задач.csv")).unwrap();
+    assert!(csv.contains("Верхний уровень;TT-114;Проверка адреса"));
+    assert!(!csv.contains("старый csv с личным текстом"));
+
+    // The replaced book is read back by the independent reader.
+    let entries = read_archive(&dir.join("TraceTeam-2026-12-07_2026-12-13.xlsx"));
+    let strings = shared_strings(&entries);
+    let rows = read_sheet(&entries, &strings);
+    assert_eq!(rows[1][0], Some("Сидоров Алексей".to_string()));
+    assert_eq!(rows[1][1], Some("48".to_string()));
+    for (name, text) in &entries {
+        assert!(!text.contains(PRIVATE_NOTE), "the private note must not appear in {name}");
+        assert!(!text.contains("старая книга"), "the old book must not remain in {name}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_path_of_the_files_is_inside_the_chosen_folder() {
     let dir: PathBuf = std::env::temp_dir().join(format!("traceteam-export-path-{}", std::process::id()));

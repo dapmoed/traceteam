@@ -33,6 +33,8 @@ export interface SyncStatus {
   devices: number;
   rev: number;
   lastSuccessAt: number | null;
+  /** The moment of the last snapshot publication, separate from the exchange. */
+  snapshotAt?: number | null;
   discoveryAvailable: boolean;
 }
 
@@ -129,6 +131,7 @@ export function parseSyncStatus(value: unknown): SyncStatus | null {
     devices: v.devices,
     rev: v.rev,
     lastSuccessAt: typeof v.lastSuccessAt === 'number' ? v.lastSuccessAt : null,
+    snapshotAt: typeof v.snapshotAt === 'number' ? v.snapshotAt : null,
     discoveryAvailable: v.discoveryAvailable !== false,
   };
 }
@@ -202,7 +205,9 @@ export const nativeSync: SyncBridge = createNativeSync();
  * the screen can be checked without the native layer. The stand says so.
  */
 export function createDemoSync(): SyncBridge {
-  let running = false;
+  // The demo shows a working service (like the desktop after pairing is
+  // shown): the exchange and snapshot moments are visible on the screen.
+  let running = true;
   let rev = 42;
   const devices: DeviceSummary[] = [
     { deviceId: 'demo-1', serverId: 'demo-server', pairedAt: '2026-12-09T10:00:00Z' },
@@ -216,6 +221,7 @@ export function createDemoSync(): SyncBridge {
     devices: devices.length,
     rev,
     lastSuccessAt: running ? 1_700_000_000 : null,
+    snapshotAt: running ? 1_700_000_100 : null,
     discoveryAvailable: true,
   });
   return {
@@ -249,6 +255,9 @@ export function createDemoSync(): SyncBridge {
       return ok(status());
     },
     async refresh() {
+      if (!running) {
+        return err({ code: 'SYNC_NOT_RUNNING', message: 'Сервис синхронизации остановлен', retryable: false });
+      }
       rev += 1;
       return ok(rev);
     },
