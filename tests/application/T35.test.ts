@@ -183,3 +183,26 @@ describe('T35 the received set gives the same numbers', () => {
     expect(JSON.stringify(copy.report)).toBe(JSON.stringify(origin.report));
   });
 });
+
+describe('F05 the working fields of the snapshot', () => {
+  it('F05 the payload must agree with the header of the snapshot', () => {
+    const snapshot = readFixture();
+    const broken = {
+      ...snapshot,
+      payload: { ...(snapshot.payload as Record<string, unknown>), asOfDay: 'не дата' },
+    };
+    const result = validateSnapshot(broken, trustedOf(snapshot));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('SNAPSHOT_INVALID');
+    expect(result.error.message).toContain('рабочий день');
+  });
+
+  it('F05 the copies of the older versions stay readable', () => {
+    const snapshot = readFixture();
+    const payload = { ...(snapshot.payload as Record<string, unknown>) };
+    delete payload.asOfDay;
+    const result = validateSnapshot({ ...snapshot, payload }, trustedOf(snapshot));
+    expect(result.ok).toBe(true);
+  });
+});

@@ -18,6 +18,10 @@ pub struct AppState {
     pub db: Arc<Mutex<Option<Connection>>>,
     pub db_path: PathBuf,
     pub clock: Clock,
+    /// The lock of the operations of the maintenance: the copies and the
+    /// restore are serialized with each other, but not with the edits of the
+    /// tasks (F18).
+    pub maintenance: Arc<Mutex<()>>,
 }
 
 /// The error of a database that is closed for the maintenance.

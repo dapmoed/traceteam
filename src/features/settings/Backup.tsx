@@ -51,15 +51,27 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
     size: number;
     fingerprint?: string;
   } | null>(null);
+  /** The phase of the restore: the wait, the preparation, the replace and the
+   * reread are separate steps (F16). */
+  const [phase, setPhase] = useState<'idle' | 'confirm' | 'preparing' | 'running' | 'reloading'>('idle');
   const verifyToken = useRef(0);
   const folderRef = useRef(folder);
 
   // The choice, the confirmation and the check mark belong to one folder and
-  // one version of a file: changing the folder invalidates delayed answers (R06).
+  // one version of a file: changing the folder invalidates delayed answers
+  // (R06, F03). The list, the confirmation, the check mark and the notices of
+  // the previous folder are dropped at once.
   useEffect(() => {
     if (folderRef.current !== folder) {
       folderRef.current = folder;
       verifyToken.current += 1;
+      setStatus(null);
+      setSelectedState(null);
+      setConfirmed(false);
+      setVerifiedState(null);
+      setNotice(null);
+      setError(null);
+      setPhase('idle');
     }
   }, [folder]);
 
@@ -83,6 +95,14 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       ))
       ? verifiedState
       : null;
+  /** The checked version of the chosen copy: the restore confirms exactly it
+   * (F04). */
+  const verifiedForSelection =
+    verified && selected && verified.path === selected.path && verified.fingerprint
+      ? verified
+      : null;
+  /** The rows are not active until the current list has been read (F03). */
+  const listReady = status !== null;
 
   const pruneSelection = useCallback(
     (copies: BackupCopy[]) => {
@@ -116,8 +136,12 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
   useEffect(() => {
     let alive = true;
     const refreshStatus = () => {
+      // The answer of a previous folder or of a previous request is ignored
+      // (F03).
+      const token = verifyToken.current;
       void activePort.status(folder, keep, current).then((result) => {
         if (!alive) return;
+        if (token !== verifyToken.current) return;
         if (result.ok) {
           const next = result.value;
           setStatus(next);
@@ -229,28 +253,60 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       if (folderRef.current !== requestFolder || token !== verifyToken.current) return;
       if (!result.ok) {
         setError(result.error.message);
+        setVerifiedState(null);
         return;
       }
       if (result.value.path !== undefined && result.value.path !== copy.path) {
         setError('Ответ проверки относится к другому файлу. Повторите проверку');
+        setVerifiedState(null);
         return;
       }
-      setVerifiedState(
-        result.value.ok
-          ? { folder: requestFolder, path: copy.path, size: copy.size, fingerprint: result.value.fingerprint }
-          : null,
-      );
-      setError(result.value.ok ? null : result.value.message);
-      setNotice(result.value.ok ? `Копия ${copy.name} проверена` : null);
+      if (!result.value.ok || !result.value.fingerprint) {
+        // A copy that cannot be checked is never confirmed (F04).
+        setVerifiedState(null);
+        setError(result.value.message);
+        setNotice(null);
+        return;
+      }
+      setVerifiedState({
+        folder: requestFolder,
+        path: copy.path,
+        size: copy.size,
+        fingerprint: result.value.fingerprint,
+      });
+      setError(null);
+      setNotice(`Копия ${copy.name} проверена`);
     },
     [activePort, folder],
   );
 
+  /**
+   * The choice of a copy for the restore. The copy is checked right away:
+   * the consent is only possible for the version that was checked (F04).
+   */
+  const handleSelect = useCallback(
+    async (copy: BackupCopy) => {
+      const requestFolder = folder;
+      setSelectedState({ folder: requestFolder, copy });
+      setConfirmed(false);
+      setPhase('confirm');
+      setNotice(null);
+      setError(null);
+      setVerifiedState(null);
+      await handleVerify(copy);
+    },
+    [folder, handleVerify],
+  );
+
   const handleRestore = useCallback(async () => {
-    if (!selected || !confirmed) return;
+    // The restore starts only from the confirmed and checked copy (F04).
+    if (!selected || !confirmed || !verifiedForSelection) return;
+    if (phase !== 'confirm') return;
+    const requestFolder = folder;
     setBusy(true);
     setNotice(null);
     setError(null);
+    setPhase('preparing');
     let restoreResult: Result<MaintenanceResult> | null = null;
     let reloadResult: Result<void> = ok(undefined);
     try {
@@ -266,12 +322,18 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       }
       if (!beginResult.ok) {
         setError(beginResult.error.message);
+        setPhase('confirm');
         return;
       }
-      const expectedFingerprint =
-        verified && verified.path === selected.path ? verified.fingerprint : undefined;
+      // The replace of the file is running: the operation cannot be cancelled
+      // any more (F16).
+      setPhase('running');
       try {
-        restoreResult = await activePort.restore(folder, selected.path, expectedFingerprint);
+        restoreResult = await activePort.restore(
+          requestFolder,
+          selected.path,
+          verifiedForSelection.fingerprint as string,
+        );
       } catch {
         restoreResult = err({
           code: 'RESTORE_FAILED',
@@ -281,6 +343,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       }
     } finally {
       if (restoreResult !== null) {
+        setPhase('reloading');
         try {
           reloadResult = onRestoreEnd ? await onRestoreEnd() : ok(undefined);
         } catch {
@@ -293,6 +356,9 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       }
       setBusy(false);
     }
+    // The folder changed while the restore was running: the state of the
+    // screen is not touched (F03).
+    if (folderRef.current !== requestFolder) return;
     if (!restoreResult) return;
     const result = restoreResult;
     if (result.ok) {
@@ -301,6 +367,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       setSelectedState(null);
       setConfirmed(false);
       setVerifiedState(null);
+      setPhase('idle');
       if (reloadResult.ok) {
         setError(null);
       } else {
@@ -308,15 +375,17 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       }
     } else if (reloadResult.ok) {
       setError(result.error.message);
-      if (result.error.code === 'SOURCE_CHANGED') {
+      if (result.error.code === 'SOURCE_CHANGED' || result.error.code === 'RESTORE_NOT_VERIFIED') {
         // The file changed after the check: a new confirmation is required.
         setConfirmed(false);
         setVerifiedState(null);
+        setPhase('confirm');
       }
     } else {
       setError(`${result.error.message}. ${reloadResult.error.message}`);
     }
-  }, [activePort, confirmed, folder, onRestoreBegin, onRestoreEnd, selected, verified]);
+    setPhase('confirm');
+  }, [activePort, confirmed, folder, onRestoreBegin, onRestoreEnd, phase, selected, verifiedForSelection]);
 
   const missed = useMemo(() => (status ? missedDays(status.copies, current) : []), [current, status]);
   const rotation = useMemo(
@@ -449,12 +518,29 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
                       Копия проверена
                     </span>
                   ) : null}
+                  {copy.validity === 'invalid' ? (
+                    <span
+                      className="backup-item-invalid"
+                      data-testid={`backup-invalid-${copy.name}`}
+                    >
+                      Непригодна для восстановления{copy.reason ? `: ${copy.reason}` : ''}
+                    </span>
+                  ) : null}
+                  {copy.validity === 'unknown' ? (
+                    <span
+                      className="backup-item-invalid"
+                      data-testid={`backup-unknown-${copy.name}`}
+                    >
+                      Не удалось проверить копию{copy.reason ? `: ${copy.reason}` : ''}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="backup-item-actions">
                   <button
                     type="button"
                     className="btn"
                     data-testid={`backup-verify-${copy.name}`}
+                    disabled={!listReady || busy}
                     onClick={() => void handleVerify(copy)}
                   >
                     Проверить
@@ -463,15 +549,8 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
                     type="button"
                     className="btn"
                     data-testid={`backup-restore-${copy.name}`}
-                    onClick={() => {
-                      setSelectedState({ folder, copy });
-                      setConfirmed(false);
-                      setVerifiedState((value) =>
-                        value && value.folder === folder && value.path === copy.path && value.size === copy.size
-                          ? value
-                          : null,
-                      );
-                    }}
+                    disabled={!listReady || busy}
+                    onClick={() => void handleSelect(copy)}
                   >
                     Восстановить
                   </button>
@@ -489,11 +568,23 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
           <p className="muted" data-testid="backup-confirm-path">
             Файл: {selected.path}
           </p>
+          <p className="muted" data-testid="backup-confirm-state">
+            {phase === 'preparing'
+              ? 'Готовим восстановление: незавершённые правки сохраняются'
+              : phase === 'running'
+                ? 'Идёт замена базы: операцию нельзя отменить'
+                : phase === 'reloading'
+                  ? 'База восстановлена, читаем её заново'
+                  : verifiedForSelection
+                    ? 'Копия проверена: подтвердите восстановление'
+                    : 'Копия проверяется: подтверждение станет доступно после проверки'}
+          </p>
           <label className="backup-field">
             <input
               type="checkbox"
               data-testid="backup-confirm-check"
               checked={confirmed}
+              disabled={phase !== 'confirm'}
               onChange={(event) => setConfirmed(event.target.checked)}
             />
             <span>Я подтверждаю восстановление из копии {selected.name}</span>
@@ -503,7 +594,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
               type="button"
               className="btn"
               data-testid="backup-restore-confirm"
-              disabled={!confirmed || busy}
+              disabled={!confirmed || busy || !verifiedForSelection || phase !== 'confirm'}
               onClick={() => void handleRestore()}
             >
               Восстановить
@@ -512,9 +603,15 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
               type="button"
               className="btn"
               data-testid="backup-restore-cancel"
+              disabled={phase !== 'confirm'}
               onClick={() => {
                 setSelectedState(null);
                 setConfirmed(false);
+                setVerifiedState(null);
+                setPhase('idle');
+                // The notice of the checked copy is not relevant any more: the
+                // copy of the row is not chosen (F03, F04).
+                setNotice(null);
               }}
             >
               Отмена

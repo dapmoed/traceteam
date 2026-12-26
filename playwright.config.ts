@@ -1,5 +1,35 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/**
+ * The number of the workers of Playwright (F22).
+ *
+ * The value of the environment variable is a string: a positive whole number
+ * is converted into a number, a percentage is kept as it is, and the default
+ * is 100% of the logical cores. An invalid value is reported with a clear
+ * message instead of the `config.workers must be a number or percentage` of
+ * Playwright.
+ */
+export function resolveWorkers(value: string | undefined): number | string {
+  const raw = (value ?? '').trim();
+  if (!raw) return '100%';
+  if (raw.endsWith('%')) {
+    const percent = Number(raw.slice(0, -1));
+    if (!Number.isInteger(percent) || percent <= 0 || percent > 100) {
+      throw new Error(
+        `E2E_WORKERS должен быть положительным целым числом или процентом от 1 до 100: ${raw}`,
+      );
+    }
+    return `${percent}%`;
+  }
+  const count = Number(raw);
+  if (!Number.isInteger(count) || count <= 0) {
+    throw new Error(
+      `E2E_WORKERS должен быть положительным целым числом или процентом от 1 до 100: ${raw}`,
+    );
+  }
+  return count;
+}
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 30_000,
@@ -9,7 +39,7 @@ export default defineConfig({
   fullyParallel: true,
   // По умолчанию используем все логические ядра; E2E_WORKERS позволяет снизить
   // нагрузку на машине, например E2E_WORKERS=4.
-  workers: process.env.E2E_WORKERS || '100%',
+  workers: resolveWorkers(process.env.E2E_WORKERS),
   reporter: [['list']],
   use: {
     baseURL: 'http://localhost:1420',

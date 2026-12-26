@@ -10,8 +10,9 @@ use rusqlite::Connection;
 use traceteam_lib::commands::maintenance::{default_backup_dir, resolve_backup_folder};
 use traceteam_lib::db::configure;
 use traceteam_lib::db::backup::{
-    classify, is_plain_sqlite_file, list_backups, missed_backup_pending, rotate_daily_copies,
-    run_daily_backup, run_manual_backup, verify_database_file, BackupKind,
+    classify, is_plain_sqlite_file, list_backups, list_backups_for_dataset, missed_backup_pending,
+    rotate_daily_copies, run_daily_backup, run_manual_backup, verify_database_file, BackupKind,
+    BackupValidity,
 };
 use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
 use traceteam_lib::db::restore::{
@@ -90,8 +91,8 @@ fn t34_the_rotation_removes_only_the_old_daily_copies() {
     run_manual_backup(&conn, &copies, "2026-12-07T11-00-00").unwrap();
 
     let dataset = dataset_of(&conn);
-    let removed = rotate_daily_copies(&copies, 2, &dataset).unwrap();
-    assert_eq!(removed, 2);
+    let report = rotate_daily_copies(&copies, 2, &dataset).unwrap();
+    assert_eq!(report.removed, 2);
 
     let entries = list_backups(&copies);
     let daily: Vec<&str> = entries
@@ -631,7 +632,7 @@ fn t34_checking_a_copy_leaves_no_sidecar_files_in_the_backup_folder() {
 
     let mut names: Vec<String> = std::fs::read_dir(&copies)
         .unwrap()
-        .map(|item| item.unwrap().file_name().to_string_lossy().to_string())
+        .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
     assert_eq!(
@@ -647,8 +648,7 @@ fn t34_checking_a_copy_leaves_no_sidecar_files_in_the_backup_folder() {
     assert!(!dir.join(".traceteam.restore-shm").exists());
     let after: Vec<String> = std::fs::read_dir(&copies)
         .unwrap()
-        .map(|item| item.unwrap().file_name().to_string_lossy().to_string())
-        .into_iter()
+        .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| !name.starts_with("traceteam-safety-"))
         .collect();
     assert_eq!(after, vec!["traceteam-manual-2026-12-07T10-30-00.db".to_string()]);
@@ -1161,7 +1161,7 @@ fn r06_restore_requires_the_checked_version_of_the_copy() {
     let source_other = make_database_with_employees(&replacement_dir.join("other.db"), 3);
     let replacement = replacement_dir.join("replacement.db");
     {
-        let conn = Connection::open(&replacement_dir.join("other.db")).unwrap();
+        let conn = Connection::open(replacement_dir.join("other.db")).unwrap();
         traceteam_lib::db::backup::backup_database(&conn, &replacement).unwrap();
     }
     drop(source_other);
@@ -1200,5 +1200,347 @@ fn r06_restore_requires_the_checked_version_of_the_copy() {
     )
     .unwrap();
     assert_eq!(employee_count(&db_path), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------- F01–F04, F18: the copies of the review 60393c3 ----------
+
+/// The bytes of a file as a string.
+fn bytes_of(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn f01_the_daily_copy_keeps_the_files_of_other_processes() {
+    let dir = temp_dir("f01-markers");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    // The markers of another process: the names of the old scheme of the
+    // publication. They must survive the daily copy byte for byte (F01).
+    let tmp_marker = copies.join(".traceteam-2026-12-25.db.tmp");
+    let old_marker = copies.join(".traceteam-2026-12-25.db.old");
+    std::fs::write(&tmp_marker, b"sentinel-tmp").unwrap();
+    std::fs::write(&old_marker, b"sentinel-old").unwrap();
+    let before_tmp = bytes_of(&tmp_marker);
+    let before_old = bytes_of(&old_marker);
+
+    let entry = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap();
+    assert!(entry.path.is_file());
+    assert_eq!(bytes_of(&tmp_marker), before_tmp, "F01: the .tmp marker of another process is kept");
+    assert_eq!(bytes_of(&old_marker), before_old, "F01: the .old marker of another process is kept");
+    assert!(verify_restore_source(&entry.path).is_ok());
+
+    // A foreign file at the place of the candidate is a conflict, not a
+    // success, and it is not overwritten (F01).
+    let foreign = copies.join("traceteam-2026-12-26.db");
+    std::fs::write(&foreign, b"not-a-database").unwrap();
+    let refused = run_daily_backup(&conn, &copies, 30, "2026-12-26").unwrap_err();
+    assert!(!refused.0.is_empty());
+    assert_eq!(bytes_of(&foreign), b"not-a-database".to_vec());
+
+    // A directory at the place of the candidate stays a directory (F01).
+    let as_dir = copies.join("traceteam-2026-12-27.db");
+    std::fs::create_dir_all(&as_dir).unwrap();
+    std::fs::write(as_dir.join("inside.txt"), b"inside").unwrap();
+    let refused = run_daily_backup(&conn, &copies, 30, "2026-12-27").unwrap_err();
+    assert!(!refused.0.is_empty());
+    assert!(as_dir.is_dir());
+    assert_eq!(bytes_of(&as_dir.join("inside.txt")), b"inside".to_vec());
+
+    // A symlink at the place of the candidate stays a symlink (F01).
+    #[cfg(unix)]
+    {
+        let target = dir.join("target.db");
+        std::fs::write(&target, b"target-bytes").unwrap();
+        let link = copies.join("traceteam-2026-12-28.db");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let refused = run_daily_backup(&conn, &copies, 30, "2026-12-28").unwrap_err();
+        assert!(!refused.0.is_empty());
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(bytes_of(&target), b"target-bytes".to_vec());
+    }
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f01_the_stopped_publication_keeps_the_previous_copy_whole() {
+    use std::process::Command;
+    let dir = temp_dir("f01-crash");
+    let db_path = dir.join("traceteam.db");
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let live = make_database(&db_path);
+    let dataset = dataset_of(&live);
+    let first = run_daily_backup(&live, &copies, 30, "2026-12-20").unwrap();
+    let before = bytes_of(&first.path);
+    let marker = copies.join(".traceteam-2026-12-25.db.old");
+    std::fs::write(&marker, b"sentinel-old").unwrap();
+    drop(live);
+
+    // The child process stops right before the publication of the copy.
+    let exe = std::env::current_exe().unwrap();
+    let status = Command::new(&exe)
+        .arg("--exact")
+        .arg("f01_crash_child")
+        .arg("--nocapture")
+        .env("TRACETEAM_F01_CHILD", "1")
+        .env("F01_DB", &db_path)
+        .env("F01_COPIES", &copies)
+        .env("TRACETEAM_TEST_CRASH_PHASE", "backup_before_publish")
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(77), "the child process stops before the publication");
+
+    // After the restart the previous copy is whole and the foreign file of
+    // another process is untouched (F01).
+    let after = bytes_of(&first.path);
+    assert_eq!(after, before, "F01: the previous copy is whole after the interruption");
+    assert_eq!(bytes_of(&marker), b"sentinel-old".to_vec());
+    let _ = dataset;
+
+    // The next copy is made normally.
+    let live = Connection::open(&db_path).unwrap();
+    let entry = run_daily_backup(&live, &copies, 30, "2026-12-25").unwrap();
+    assert!(verify_restore_source(&entry.path).is_ok());
+    drop(live);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f01_crash_child() {
+    if std::env::var("TRACETEAM_F01_CHILD").is_err() {
+        return;
+    }
+    let db_path = PathBuf::from(std::env::var("F01_DB").unwrap());
+    let copies = PathBuf::from(std::env::var("F01_COPIES").unwrap());
+    let conn = Connection::open(&db_path).unwrap();
+    let _ = run_daily_backup(&conn, &copies, 30, "2026-12-25");
+}
+
+#[test]
+fn f02_the_damaged_copy_does_not_take_the_place_of_a_good_one() {
+    let dir = temp_dir("f02-damaged");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let dataset = dataset_of(&conn);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    let good_24 = run_daily_backup(&conn, &copies, 30, "2026-12-24").unwrap();
+    let damaged_25 = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap();
+    let good_26 = run_daily_backup(&conn, &copies, 30, "2026-12-26").unwrap();
+
+    // The copy of the 25th loses the mandatory settings: it cannot be
+    // restored any more.
+    {
+        let broken = Connection::open(&damaged_25.path).unwrap();
+        broken.execute("DELETE FROM workspace_settings", []).unwrap();
+    }
+
+    // The damaged copy is marked and does not take the place of a good one.
+    let entries = list_backups_for_dataset(&copies, Some(&dataset));
+    let damaged_entry = entries.iter().find(|entry| entry.name == damaged_25.name).unwrap();
+    assert_eq!(damaged_entry.validity, BackupValidity::Invalid);
+    assert!(damaged_entry.reason.is_some());
+    assert!(damaged_entry.owned, "F02: the copy is ours, it is only not usable");
+
+    // keep = 2: the good copies of the 24th and the 26th stay, the damaged one
+    // is kept and reported.
+    let report = rotate_daily_copies(&copies, 2, &dataset).unwrap();
+    assert_eq!(report.removed, 0);
+    assert!(report.invalid.contains(&damaged_25.name));
+    assert!(good_24.path.is_file(), "F02: the good copy of the 24th stays");
+    assert!(good_26.path.is_file(), "F02: the good copy of the 26th stays");
+    assert!(damaged_25.path.is_file(), "F02: the damaged copy is kept");
+
+    // keep = 1: the oldest good copy is removed, the damaged one stays.
+    let report = rotate_daily_copies(&copies, 1, &dataset).unwrap();
+    assert_eq!(report.removed, 1);
+    assert!(!good_24.path.exists());
+    assert!(good_26.path.is_file());
+    assert!(damaged_25.path.is_file());
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f02_the_copy_of_another_dataset_does_not_take_the_place_of_a_good_one() {
+    let dir = temp_dir("f02-foreign");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let dataset = dataset_of(&conn);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    let good = run_daily_backup(&conn, &copies, 30, "2026-12-24").unwrap();
+    // A valid copy of another dataset with the name of a daily copy.
+    let other_path = dir.join("other.db");
+    let other = make_database(&other_path);
+    drop(other);
+    let foreign = copies.join("traceteam-2026-12-25.db");
+    standard_copy(&other_path, &foreign);
+
+    let report = rotate_daily_copies(&copies, 1, &dataset).unwrap();
+    assert_eq!(report.removed, 0, "F02: the copy of another dataset is not counted");
+    assert!(good.path.is_file());
+    assert!(foreign.is_file(), "F02: the copy of another dataset stays");
+    let entries = list_backups_for_dataset(&copies, Some(&dataset));
+    let foreign_entry = entries
+        .iter()
+        .find(|entry| entry.name == foreign.file_name().unwrap().to_string_lossy())
+        .unwrap();
+    assert!(!foreign_entry.owned);
+    assert_eq!(foreign_entry.validity, BackupValidity::Valid);
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f02_the_daily_copy_does_not_overwrite_a_damaged_file_of_the_same_name() {
+    let dir = temp_dir("f02-occupied");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    let entry = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap();
+    {
+        let broken = Connection::open(&entry.path).unwrap();
+        broken.execute("DELETE FROM workspace_settings", []).unwrap();
+    }
+    let before = bytes_of(&entry.path);
+
+    // The copy of the day is refused: the damaged file is kept and the reason
+    // is reported (F02).
+    let refused = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap_err();
+    assert!(refused.0.contains("непригоден"), "F02: the reason is shown: {}", refused.0);
+    assert_eq!(bytes_of(&entry.path), before, "F02: the damaged file is not overwritten");
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f03_the_source_of_the_restore_must_be_a_copy_of_the_folder() {
+    let dir = temp_dir("f03-source");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let entry = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap();
+
+    // The copy of the folder is allowed.
+    let allowed =
+        traceteam_lib::commands::maintenance::resolve_restore_source(&copies, &entry.path.to_string_lossy())
+            .unwrap();
+    assert_eq!(allowed, entry.path);
+
+    // A file of another folder is not (F03).
+    let other_dir = dir.join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let other_copy = other_dir.join(entry.name.clone());
+    std::fs::copy(&entry.path, &other_copy).unwrap();
+    let refused = traceteam_lib::commands::maintenance::resolve_restore_source(
+        &copies,
+        &other_copy.to_string_lossy(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, "RESTORE_SOURCE_NOT_ALLOWED");
+    assert!(refused.message.contains("не является копией"));
+
+    // A file with an unknown name is not a copy of the folder (F03).
+    let unknown = copies.join("readme.txt");
+    std::fs::write(&unknown, b"hello").unwrap();
+    let refused =
+        traceteam_lib::commands::maintenance::resolve_restore_source(&copies, &unknown.to_string_lossy())
+            .unwrap_err();
+    assert_eq!(refused.code, "RESTORE_SOURCE_NOT_ALLOWED");
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f04_the_check_fixes_the_version_of_the_file() {
+    let dir = temp_dir("f04-fingerprint");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let entry = run_daily_backup(&conn, &copies, 30, "2026-12-25").unwrap();
+
+    // The fingerprint is the one of the checked file.
+    let fingerprint = traceteam_lib::db::restore::verify_restore_source_with_fingerprint(&entry.path).unwrap();
+    assert_eq!(fingerprint, sha_of(&entry.path));
+
+    // The file is replaced by another copy of the same size: the restore with
+    // the old fingerprint is refused (F04).
+    let other_path = dir.join("other.db");
+    let other = make_database(&other_path);
+    other.execute("UPDATE employees SET full_name = 'Другой' WHERE id = 'emp-1'", []).unwrap();
+    drop(other);
+    assert_eq!(
+        std::fs::metadata(&other_path).unwrap().len(),
+        std::fs::metadata(&entry.path).unwrap().len(),
+        "F04: the two copies have the same size"
+    );
+    std::fs::copy(&other_path, &entry.path).unwrap();
+
+    let identity = read_identity(&conn).unwrap();
+    drop(conn);
+    let refused = restore_database_checked(
+        &db_path,
+        &entry.path,
+        &copies,
+        &identity,
+        Some("2026-12-25"),
+        Some(fingerprint.as_str()),
+    )
+    .unwrap_err();
+    assert!(
+        refused.0.contains("изменилась после проверки"),
+        "F04: the replaced file is refused: {}",
+        refused.0
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn f18_the_rotation_checks_every_copy_once() {
+    let dir = temp_dir("f18-checks");
+    let db_path = dir.join("traceteam.db");
+    let conn = make_database(&db_path);
+    let dataset = dataset_of(&conn);
+    let copies = dir.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    for index in 0..11 {
+        let day = format!("2026-11-{:02}", index + 1);
+        run_daily_backup(&conn, &copies, 30, &day).unwrap();
+    }
+    let files = std::fs::read_dir(&copies).unwrap().count();
+
+    let before = traceteam_lib::db::backup::verify_count();
+    let report = rotate_daily_copies(&copies, 2, &dataset).unwrap();
+    let checks = traceteam_lib::db::backup::verify_count() - before;
+
+    assert_eq!(report.removed, 9);
+    // One check of every copy and one quick check of every removed copy: the
+    // archive is not checked several times any more (F18).
+    assert!(
+        checks <= files as u64 + report.removed as u64,
+        "F18: {checks} checks for {files} files and {} removals",
+        report.removed
+    );
+
+    drop(conn);
     let _ = std::fs::remove_dir_all(&dir);
 }

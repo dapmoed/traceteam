@@ -1,0 +1,8 @@
+const {chromium}=require(process.cwd()+'/node_modules/playwright');
+(async()=>{let b=await chromium.launch();try{let p=await b.newPage({viewport:{width:1024,height:640}});p.on('pageerror',e=>console.log(e.message));await p.goto('http://localhost:15469/?history=3y',{waitUntil:'networkidle'});await p.getByText('Аналитика',{exact:true}).first().click();await p.getByTestId('analytics-period-from').waitFor();
+const parts=['2','20','202','2026','2026-1','2026-12','2026-12-0','2026-12-01'];
+// The date is entered by parts: every part is a separate input event.
+console.log('by parts', await p.evaluate(async parts=>{let input=document.querySelector('[data-testid=analytics-period-from]');let st=performance.now();for(const part of parts){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,part);input.dispatchEvent(new Event('input',{bubbles:true}));}await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return [Math.round(performance.now()-st),document.querySelectorAll('*').length,document.querySelector('[data-testid=analytics-period]').textContent]},parts));
+// The same date at once.
+console.log('at once', await p.evaluate(async parts=>{let input=document.querySelector('[data-testid=analytics-period-from]');let st=performance.now();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,parts[parts.length-1]);input.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return [Math.round(performance.now()-st),document.querySelectorAll('*').length]},parts));
+}finally{await b.close()}})()

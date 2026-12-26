@@ -97,6 +97,13 @@ test('E2 browser stand: search, meeting stage and DOM nodes with and without thr
 
     await page.getByTestId('nav-daily').click();
     await expect(page.getByTestId('daily-screen')).toBeVisible();
+    // After a finished meeting the daily is opened for reading, and the next
+    // meeting starts by the explicit action of the user (F08).
+    const startNext = page.getByTestId('daily-start-next');
+    if (await startNext.count()) {
+      await startNext.click();
+      await expect(page.getByTestId('daily-finish')).toBeEnabled();
+    }
     await expect(page.getByTestId('daily-analyst-stage')).toBeVisible();
     const dailyNodes = await nodes(page);
     const stageSyncMs = await page.evaluate(() => {

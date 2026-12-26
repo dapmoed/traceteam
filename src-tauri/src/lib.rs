@@ -43,6 +43,7 @@ fn run_desktop() {
                 db: std::sync::Arc::new(Mutex::new(Some(conn))),
                 db_path,
                 clock,
+                maintenance: std::sync::Arc::new(Mutex::new(())),
             });
             let sync_state = SyncAppState::default();
             *sync_state.app_data_dir.lock().unwrap() = Some(data_dir);

@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  backupKindLabel,
+  copyDate,
+  dailyCopyName,
+  formatSize,
+  manualCopyName,
+  missedDays,
+  pendingBackup,
+  restoreWarning,
+  rotationCount,
+  rotationPlan,
+  type BackupCopy,
+} from '../../src/application/maintenance';
+import { Backup } from '../../src/features/settings/Backup';
+import { err, ok } from '../../src/application/contracts';
+import { defaultPreferences } from '../../src/platform/preferences';
+import type { MaintenancePort } from '../../src/platform/maintenance';
+
+const TODAY = '2026-12-09';
+describe('R06 source of the restore is bound to folder and content version', () => {
+  function folderPort(options: { delayedVerify?: boolean } = {}) {
+    let folder = '/A';
+    let version = 1;
+    let releaseVerify: ((value: unknown) => void) | null = null;
+    const calls = {
+      restore: [] as Array<{ folder: string | null; source: string; expected?: string }>,
+      verify: 0,
+    };
+    const name = dailyCopyName(TODAY);
+    const makeCopy = (dir: string): BackupCopy => ({
+      name,
+      kind: 'daily',
+      size: 1024,
+      path: `${dir}/${name}`,
+    });
+    const port: MaintenancePort = {
+      real: true,
+      async status(folderArg) {
+        folder = folderArg ?? '/A';
+        return {
+          ok: true,
+          value: {
+            folder,
+            keep: 30,
+            copies: [makeCopy(folder)],
+            missed: false,
+            encrypted: false,
+          },
+        };
+      },
+      async run() {
+        return ok({
+          ok: true,
+          message: 'Копия создана',
+          copies: [makeCopy(folder)],
+          generationId: 'g',
+        });
+      },
+      async verify(source) {
+        calls.verify += 1;
+        const fingerprint = `fp-${folder}-${version}`;
+        if (options.delayedVerify && releaseVerify === null) {
+          const value = ok({ ok: true, message: 'Копия проверена', fingerprint, path: source });
+          return new Promise((resolve) => {
+            releaseVerify = () => resolve(value);
+          });
+        }
+        return ok({ ok: true, message: 'Копия проверена', fingerprint, path: source });
+      },
+      async restore(folderArg, source, expectedFingerprint) {
+        calls.restore.push({ folder: folderArg, source, expected: expectedFingerprint });
+        const actual = `fp-${folderArg ?? folder}-${version}`;
+        if (expectedFingerprint !== undefined && expectedFingerprint !== actual) {
+          return err({
+            code: 'SOURCE_CHANGED',
+            message: 'Копия изменилась после проверки',
+            retryable: false,
+          });
+        }
+        return ok({
+          ok: true,
+          message: 'База восстановлена',
+          copies: [makeCopy(folder)],
+          generationId: 'g',
+        });
+      },
+      async chooseFolder() {
+        return ok(null);
+      },
+    };
+    return {
+      port,
+      calls,
+      bumpVersion: () => {
+        version += 1;
+      },
+      releaseVerify: () => releaseVerify?.(undefined),
+    };
+  }
+it('stale list',async()=>{
+ const {port,calls}=folderPort(),base=defaultPreferences()
+ const renderFolder=(folder:string)=><Backup prefs={{...base,backup:{...base.backup,folder}}} today={TODAY} port={port} onChanged={()=>{}}/>
+ const {rerender}=render(renderFolder('/A'))
+ await screen.findByTestId('backup-list')
+ port.status=async()=>err({code:'NO_FOLDER',message:'Нет папки',retryable:true})
+ rerender(renderFolder('/B')); await screen.findByText('Нет папки')
+ fireEvent.click(screen.getByTestId('backup-restore-'+dailyCopyName(TODAY)))
+ fireEvent.click(screen.getByTestId('backup-confirm-check'))
+ fireEvent.click(screen.getByTestId('backup-restore-confirm'))
+ await waitFor(()=>expect(calls.restore).toHaveLength(1)); expect(calls.restore[0]).toMatchObject({folder:'/B',source:'/A/'+dailyCopyName(TODAY)})
+})
+})
+import {EmployeeNotes} from '../../src/features/team/EmployeeNotes'
+import {createNativePhoneBridge,defaultPhoneConfig} from '../../src/platform/phoneStore'
+it('input',async()=>{
+ let done!:()=>void
+ render(<EmployeeNotes employeeId="e" notes={[]} dispatch={()=>new Promise(resolve=>{done=()=>resolve(ok({rev:1}))})}/>)
+ const input=screen.getByTestId('employee-note-input') as HTMLTextAreaElement
+ fireEvent.change(input,{target:{value:'A'}});fireEvent.click(screen.getByTestId('employee-note-save'));fireEvent.change(input,{target:{value:'B'}});expect(input.value).toBe('B');done();await waitFor(()=>expect(input.value).toBe(''))
+})
+it('config',async()=>{
+ let value=defaultPhoneConfig()
+ const b=createNativePhoneBridge({available:true,invoke:async(cmd,args)=>{if(cmd==='phone_set_config')value=args!.config as typeof value;return value}})
+ await Promise.all([b.saveConfig({view:'week'}),b.saveConfig({day:TODAY})]);console.log('config',JSON.stringify(value));expect(value.view).toBe('twoMonths')
+})

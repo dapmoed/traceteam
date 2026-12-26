@@ -23,6 +23,10 @@ export interface PhoneBar {
   start: DateOnly;
   end: DateOnly;
   row: number;
+  /** The real identifier of the period, with the cycle of the task (F21). */
+  periodId: string;
+  /** The cycle of the task the period belongs to (F21). */
+  cycleId: string;
 }
 
 /** The days of the range. */
@@ -66,6 +70,26 @@ export function mondayOf(day: DateOnly): DateOnly {
   return shiftDays(day, -weekdayIndex(day));
 }
 
+/**
+ * The row of every bar of one employee: the lanes are indexed by the real
+ * identifier of the period, so the search per bar is not repeated (F21).
+ */
+function rowsOfLanes(list: PhoneBar[]): Map<string, number> {
+  const lanes = pack(
+    list.map((bar) => ({
+      id: bar.periodId,
+      start: bar.start,
+      end: bar.end,
+      workDays: 1,
+      gapBefore: 0,
+      taskId: bar.taskId,
+    })),
+  );
+  const rowOf = new Map<string, number>();
+  for (const lane of lanes) rowOf.set(lane.periodId, lane.row);
+  return rowOf;
+}
+
 /** The bars of the plan of the range. */
 export function barsOf(ws: Workspace, from: DateOnly, to: DateOnly): PhoneBar[] {
   const employees = new Map(ws.employees.map((employee) => [employee.id, employee]));
@@ -87,6 +111,8 @@ export function barsOf(ws: Workspace, from: DateOnly, to: DateOnly): PhoneBar[] 
         start: period.start,
         end: period.end,
         row: 0,
+        periodId: period.id,
+        cycleId: cycle.id,
       };
       const list = byEmployee.get(employee.id) ?? [];
       list.push(bar);
@@ -95,19 +121,9 @@ export function barsOf(ws: Workspace, from: DateOnly, to: DateOnly): PhoneBar[] 
   }
   const bars: PhoneBar[] = [];
   for (const list of byEmployee.values()) {
-    const lanes = pack(
-      list.map((bar) => ({
-        id: `${bar.taskId}-${bar.start}`,
-        periodId: `${bar.taskId}-${bar.start}`,
-        start: bar.start,
-        end: bar.end,
-        workDays: 1,
-        gapBefore: 0,
-      })),
-    );
+    const rowOf = rowsOfLanes(list);
     for (const bar of list) {
-      const lane = lanes.find((item) => item.periodId === `${bar.taskId}-${bar.start}`);
-      bars.push({ ...bar, row: lane?.row ?? 0 });
+      bars.push({ ...bar, row: rowOf.get(bar.periodId) ?? 0 });
     }
   }
   return bars.sort((a, b) =>
@@ -119,20 +135,66 @@ export function barsOf(ws: Workspace, from: DateOnly, to: DateOnly): PhoneBar[] 
   );
 }
 
-/** The tasks of the employee on the day. */
+/**
+ * The tasks of the employee on the day. Only the periods of that employee are
+ * built: the schedule of the whole team is not walked again for one day
+ * (F21).
+ */
 export function tasksOn(ws: Workspace, employeeId: string, day: DateOnly): PhoneBar[] {
-  return barsOf(ws, day, day).filter((bar) => bar.employeeId === employeeId);
+  const employee = ws.employees.find((item) => item.id === employeeId);
+  if (!employee) return [];
+  const tasks = new Map(ws.tasks.map((task) => [task.id, task]));
+  const list: PhoneBar[] = [];
+  for (const cycle of ws.cycles) {
+    if (cycle.employeeId !== employeeId) continue;
+    const task = tasks.get(cycle.taskId);
+    if (!task) continue;
+    for (const period of cycle.periods) {
+      if (period.end < day || period.start > day) continue;
+      list.push({
+        taskId: task.id,
+        jiraKey: task.jiraKey ?? '—',
+        title: task.title,
+        employeeId: employee.id,
+        employeeName: employee.fullName,
+        color: employee.color,
+        start: period.start,
+        end: period.end,
+        row: 0,
+        periodId: period.id,
+        cycleId: cycle.id,
+      });
+    }
+  }
+  const rowOf = rowsOfLanes(list);
+  return list
+    .map((bar) => ({ ...bar, row: rowOf.get(bar.periodId) ?? 0 }))
+    .sort((a, b) =>
+      a.start === b.start ? a.taskId.localeCompare(b.taskId) : a.start.localeCompare(b.start),
+    );
+}
+
+/** The bars of every employee: the grouping is made in one pass (F21). */
+export function groupByEmployee(bars: PhoneBar[]): Map<string, PhoneBar[]> {
+  const grouped = new Map<string, PhoneBar[]>();
+  for (const bar of bars) {
+    const list = grouped.get(bar.employeeId) ?? [];
+    list.push(bar);
+    grouped.set(bar.employeeId, list);
+  }
+  return grouped;
 }
 
 /** The rows of the team: the employees and their bars. */
 export function rowsOf(ws: Workspace, bars: PhoneBar[]): Array<{ employeeId: string; name: string; color: string; bars: PhoneBar[] }> {
+  const grouped = groupByEmployee(bars);
   const rows: Array<{ employeeId: string; name: string; color: string; bars: PhoneBar[] }> = [];
   for (const employee of ws.employees) {
     rows.push({
       employeeId: employee.id,
       name: employee.fullName,
       color: employee.color,
-      bars: bars.filter((bar) => bar.employeeId === employee.id),
+      bars: grouped.get(employee.id) ?? [],
     });
   }
   return rows;
@@ -194,6 +256,21 @@ export function twoMonthsRange(anchor: DateOnly): { from: DateOnly; to: DateOnly
   const last = monthEndOf(secondMonth);
   const to = shiftDays(last, 6 - weekdayIndex(last));
   return { from, to };
+}
+
+/** The actual boundaries of the months named in the header of the two months view. */
+export function headerMonthsRange(anchor: DateOnly): { from: DateOnly; to: DateOnly } {
+  const [first, second] = monthsOf(anchor);
+  return { from: first, to: monthEndOf(second) };
+}
+
+/**
+ * The day belongs to a neighbouring month: the two months view is aligned by
+ * the weeks, so it shows the tail of the previous month and the head of the
+ * next one (F12).
+ */
+export function isOutsideHeader(day: DateOnly, bounds: { from: DateOnly; to: DateOnly }): boolean {
+  return day < bounds.from || day > bounds.to;
 }
 
 /** The days of the two months view, grouped by the weeks. */
@@ -275,7 +352,11 @@ export function stepAnchor(view: PhoneView, anchor: DateOnly, direction: -1 | 1)
 
 /** The number of lanes of the bars of one row. */
 export function lanesOf(bars: PhoneBar[]): number {
-  return bars.length === 0 ? 1 : Math.max(1, ...bars.map((bar) => bar.row + 1));
+  let lanes = 1;
+  for (const bar of bars) {
+    if (bar.row + 1 > lanes) lanes = bar.row + 1;
+  }
+  return lanes;
 }
 
 /** The month segments of the week-aligned two months view. */

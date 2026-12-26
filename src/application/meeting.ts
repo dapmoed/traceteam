@@ -468,6 +468,21 @@ export function findUnfinishedMeeting(ws: Workspace): StoredMeeting | null {
   return [...drafts].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
 }
 
+/**
+ * The last finished meeting of the workspace. It is shown when the daily is
+ * opened after a finished meeting: the next meeting starts only by the
+ * explicit action of the user (F08).
+ */
+export function findLastFinishedMeeting(ws: Workspace): StoredMeeting | null {
+  const finished = ws.meetings.filter(
+    (meeting) =>
+      typeof meeting.id === 'string' &&
+      (Boolean(meeting.endedAt) || Boolean(meeting.finalSnapshotJson)),
+  );
+  if (finished.length === 0) return null;
+  return [...finished].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+}
+
 /** The first-stage agenda rows fixed when the draft is opened. */
 export function agendaSeeds(agenda: Agenda): Array<{ subjectKind: string; subjectId: ID }> {
   const seeds: Array<{ subjectKind: string; subjectId: ID }> = [];

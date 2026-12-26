@@ -24,14 +24,18 @@
 }
 .an-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .an-filter { position: relative; }
-.an-filter > summary { list-style: none; cursor: pointer; }
-.an-filter > summary::-webkit-details-marker { display: none; }
+.an-filter-summary { list-style: none; cursor: pointer; }
+.an-filter-summary::-webkit-details-marker { display: none; }
 .an-filter-menu {
   position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px;
   display: flex; flex-direction: column; gap: 4px;
   background: var(--bg-elevated); border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); padding: 8px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  /* The long list scrolls inside the menu instead of going out of the screen (F15). */
+  max-height: min(320px, 60vh); overflow-y: auto; overscroll-behavior: contain;
 }
+/* The closed menu keeps its content, but it is not shown (F15). */
+.an-filter-menu[hidden] { display: none; }
 .an-filter-option { display: flex; align-items: center; gap: 6px; font-size: var(--fs-md); color: var(--text); }
 .an-summary { display: flex; align-items: center; gap: 16px; margin-left: auto; font-size: var(--fs-md); color: var(--text-muted); }
 

@@ -1,0 +1,17 @@
+const {chromium}=require(process.cwd()+'/node_modules/playwright');
+(async()=>{let b=await chromium.launch();try{let p=await b.newPage({viewport:{width:1024,height:640}});p.on('pageerror',e=>console.log(e.message));await p.goto('http://localhost:15469/?history=3y',{waitUntil:'networkidle'});await p.getByText('Аналитика',{exact:true}).first().click();await p.getByTestId('analytics-period-from').waitFor();
+for(let date of ['2023-12-15']){
+console.log(date,await p.evaluate(async date=>{let input=document.querySelector('[data-testid=analytics-period-from]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,date);input.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const total=document.querySelectorAll('*').length;
+const svg=document.querySelectorAll('svg *').length;
+const circles=document.querySelectorAll('circle').length;
+const svgTexts=document.querySelectorAll('svg text').length;
+const planfact=document.querySelector('[data-testid=planfact-table]')?document.querySelector('[data-testid=planfact-table]').querySelectorAll('*').length:0;
+const planRows=document.querySelectorAll('[data-testid^=planfact-row-]').length;
+const numbers=document.querySelector('[data-testid=timeline-numbers]')?document.querySelector('[data-testid=timeline-numbers]').querySelectorAll('*').length:0;
+const numbersRows=document.querySelectorAll('[data-testid^=timeline-day-]').length;
+const all=[...document.querySelectorAll('*')].map(e=>e.tagName+'.'+(e.className&&e.className.baseVal===undefined?String(e.className).split(' ')[0]:''));
+const counts={};for(const t of all)counts[t]=(counts[t]||0)+1;
+const top=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,12);
+return {total,svg,circles,svgTexts,planfact,planRows,numbers,numbersRows,top};},date))}
+}finally{await b.close()}})()

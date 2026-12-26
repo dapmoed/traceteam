@@ -53,6 +53,9 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
     }
     setError(null);
     setBusy(true);
+    // The name at the sending is captured: the answer of the operation clears
+    // only the name that was sent (F06).
+    const sentName = fullName;
     try {
       const trimmedName = fullName.trim();
       if (employee) {
@@ -77,7 +80,8 @@ export function EmployeeForm({ ws, employee = null, dispatch, onDone, onCancel }
           return;
         }
         gate.done(operationId);
-        setFullName('');
+        // A name that was typed during the request is not lost (F06).
+        setFullName((current) => (current === sentName ? '' : current));
         setColor(DEFAULT_COLOR);
         onDone?.('');
       }

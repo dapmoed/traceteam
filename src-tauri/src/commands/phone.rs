@@ -171,11 +171,20 @@ fn now_secs() -> u64 {
 
 /// Writes the file atomically: the temporary name is renamed only after the
 /// successful write, so the previous copy stays in place after a failure.
+/// The temporary file has a unique name: two concurrent writes never use the
+/// same path (F07).
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), AppErrorDto> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let temp = path.with_extension("tmp");
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("phone-config");
+    let temp = path.with_file_name(format!(
+        ".{name}.tmp-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    ));
     std::fs::write(&temp, text).map_err(|e| err("COPY_FAILED", format!("Не удалось сохранить копию: {e}")))?;
     std::fs::rename(&temp, path).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
@@ -464,12 +473,14 @@ pub async fn phone_set_config(
     let config_state = Arc::clone(&state.config);
     let next = config.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let text = serde_json::to_string(&next)
-            .map_err(|e| err("CONFIG_FAILED", format!("Не удалось сохранить настройки: {e}")))?;
-        write_atomic(&config_path, &text)?;
+        // The file and the state are changed under one lock: two quick writes
+        // cannot overwrite each other (F07).
         let mut guard = config_state
             .lock()
             .map_err(|_| err("CONFIG_LOCKED", "Настройки телефона временно заняты".to_string()))?;
+        let text = serde_json::to_string(&next)
+            .map_err(|e| err("CONFIG_FAILED", format!("Не удалось сохранить настройки: {e}")))?;
+        write_atomic(&config_path, &text)?;
         *guard = next.clone();
         Ok(next)
     })

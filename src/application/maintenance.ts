@@ -10,6 +10,13 @@
 /** Kind of a copy of the database. */
 export type BackupKind = 'daily' | 'manual' | 'preMigration' | 'safety';
 
+/**
+ * The state of the usability of a copy (F02). The ownership of a copy and its
+ * usability are two different things: a copy of another dataset is not ours,
+ * and a copy of our dataset can be unusable.
+ */
+export type BackupValidity = 'valid' | 'invalid' | 'unknown';
+
 export interface BackupCopy {
   name: string;
   kind: BackupKind;
@@ -17,6 +24,37 @@ export interface BackupCopy {
   path: string;
   /** The copy belongs to the current dataset and may be rotated (R01). */
   owned?: boolean;
+  /**
+   * The copy can be restored (F02). The field is absent in the copies of the
+   * older builds: such a copy is treated as usable, as it was before.
+   */
+  validity?: BackupValidity;
+  /** The reason why the copy cannot be restored (F02). */
+  reason?: string;
+}
+
+/**
+ * Whether the copy can be restored (F02). A copy of an older build without the
+ * field is usable: the native side of such a build checked the ownership and
+ * the integrity of the file.
+ */
+export function isValidCopy(copy: BackupCopy): boolean {
+  if (copy.validity === undefined) return true;
+  return copy.validity === 'valid';
+}
+
+/**
+ * Whether the copy is ours and can be restored (F02). Only such copies count
+ * in the depth of the storage and are shown in the preview of the deletion.
+ */
+export function isUsableDailyCopy(copy: BackupCopy): boolean {
+  return (
+    copy.kind === 'daily' &&
+    copy.owned !== false &&
+    isValidCopy(copy) &&
+    Number.isFinite(copy.size) &&
+    copy.size > 0
+  );
 }
 
 export interface MaintenanceStatus {
@@ -79,14 +117,7 @@ export function previousDay(day: string): string {
 /** The daily copy of the day among the copies. */
 export function dailyCopyOf(copies: BackupCopy[], day: string): BackupCopy | undefined {
   const name = dailyCopyName(day);
-  return copies.find(
-    (copy) =>
-      copy.kind === 'daily' &&
-      copy.name === name &&
-      copy.owned !== false &&
-      Number.isFinite(copy.size) &&
-      copy.size > 0,
-  );
+  return copies.find((copy) => copy.name === name && isUsableDailyCopy(copy));
 }
 
 /**
@@ -121,16 +152,14 @@ export function missedDays(copies: BackupCopy[], today: string, limit = 30): str
 
 /** The number of the daily copies that the rotation removes. */
 export function rotationCount(copies: BackupCopy[], keep: number): number {
-  const daily = copies.filter(
-    (copy) => copy.kind === 'daily' && copy.owned !== false && copy.size > 0,
-  ).length;
+  const daily = copies.filter(isUsableDailyCopy).length;
   return Math.max(0, daily - Math.max(1, keep));
 }
 
 /** The copies that the rotation removes: the oldest own daily ones only (R01). */
 export function rotationPlan(copies: BackupCopy[], keep: number): BackupCopy[] {
   const daily = copies
-    .filter((copy) => copy.kind === 'daily' && copy.owned !== false && copy.size > 0)
+    .filter(isUsableDailyCopy)
     .sort((a, b) => a.name.localeCompare(b.name));
   const count = rotationCount(copies, keep);
   return daily.slice(0, count);
@@ -307,13 +336,7 @@ export function nextScheduledBackup(
   if (!folderMatches || !datasetMatches) return pendingBackup(copies, today);
   const confirmedCopy =
     state.lastCopyName === undefined ||
-    copies.some(
-      (copy) =>
-        copy.kind === 'daily' &&
-        copy.name === state.lastCopyName &&
-        copy.owned !== false &&
-        copy.size > 0,
-    );
+    copies.some((copy) => copy.name === state.lastCopyName && isUsableDailyCopy(copy));
   if (!confirmedCopy) return pendingBackup(copies, today);
   if (state.lastRunDay === today) return null;
   if (state.lastRunDay === previousDay(today)) return { day: today, catchUp: false };
@@ -361,8 +384,7 @@ export function confirmCreatedCopy(
   const name = dailyCopyName(day);
   const prefix = folder ? folder.replace(/[\\/]+$/, '') : '';
   return copies.find((copy) => {
-    if (copy.kind !== 'daily' || copy.name !== name || copy.owned === false) return false;
-    if (!Number.isFinite(copy.size) || copy.size <= 0) return false;
+    if (copy.name !== name || !isUsableDailyCopy(copy)) return false;
     if (prefix && !copy.path.startsWith(prefix)) return false;
     return true;
   });

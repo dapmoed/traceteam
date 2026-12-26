@@ -547,6 +547,65 @@ mod b1_review {
     }
 
     #[test]
+    fn f05_the_text_of_a_private_note_does_not_change_the_working_fields() {
+        let (mut conn, path) = notes_database("f05-working-fields");
+        // The private note repeats the values of the working fields: the day
+        // of the snapshot, the status of a task and the name of a person.
+        let control = "2026-12-09";
+        create_note(&mut conn, "op-note", "note-1", "employee_private", "emp-1", control, "2026-12-09T10:00:00Z");
+
+        let snapshot = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:03:00Z").unwrap();
+        let payload = &snapshot.payload;
+
+        // The working day of the snapshot is intact.
+        assert_eq!(
+            payload.get("asOfDay").and_then(|v| v.as_str()),
+            Some("2026-12-09"),
+            "F05: the working day is not replaced by the text of the note"
+        );
+        // The periods of the cycles keep their dates.
+        let cycles = payload.get("cycles").and_then(|v| v.as_array()).unwrap();
+        for cycle in cycles {
+            for period in cycle.get("periods").and_then(|v| v.as_array()).unwrap() {
+                let start = period.get("start").and_then(|v| v.as_str()).unwrap_or("");
+                assert!(!start.is_empty() && start != "[скрыто]", "F05: the start of a period is intact: {start}");
+            }
+        }
+        // The names of the employees and the statuses of the tasks are intact.
+        let employees = payload.get("employees").and_then(|v| v.as_array()).unwrap();
+        for employee in employees {
+            let name = employee.get("fullName").and_then(|v| v.as_str()).unwrap_or("");
+            assert_ne!(name, "[скрыто]", "F05: the name of an employee is intact");
+        }
+        // The owner still sees the note in the profile of the employee.
+        let notes = payload.get("notes").and_then(|v| v.as_array()).unwrap();
+        let own: Vec<&Value> = notes
+            .iter()
+            .filter(|n| n.get("scope").and_then(|v| v.as_str()) == Some("employee_private"))
+            .collect();
+        assert_eq!(own.len(), 1, "F05: the owner sees the private note");
+        assert_eq!(own[0].get("body").and_then(|v| v.as_str()), Some(control));
+
+        // The text of a private note does not reach the history of the day.
+        let secret = "КОНТРОЛЬ-ЛИЧНАЯ-ЗАПИСЬ-F05";
+        create_note(&mut conn, "op-note-2", "note-2", "employee_private", "emp-1", secret, "2026-12-09T10:05:00Z");
+        let second = build_snapshot(&conn, SERVER_ID, "2026-12-09T10:06:00Z").unwrap();
+        assert_no_text(&second.payload["events"], secret, "events");
+        assert_no_text(&second.payload["meetings"], secret, "meetings");
+
+        // The structure of the payload is checked before it is published.
+        traceteam_lib::sync::snapshot::validate_payload_structure(payload, &snapshot).unwrap();
+        let mut broken = snapshot.clone();
+        broken.payload["asOfDay"] = json!("не дата");
+        assert!(
+            traceteam_lib::sync::snapshot::validate_payload_structure(&broken.payload, &broken).is_err(),
+            "F05: an invalid payload is refused"
+        );
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn t35_review_b1_nested_events_and_serialized_fields_are_cleaned_without_touching_the_database() {
         let (mut conn, path) = notes_database("b1-nested");
         let control = "КОНТРОЛЬ-ЛИЧНАЯ-ВЛОЖЕННАЯ";

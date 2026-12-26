@@ -12,6 +12,7 @@ import { err, ok } from '../application/contracts';
 import { normalizeNativeError } from '../application/tauriAdapter';
 import type {
   BackupCopy,
+  BackupValidity,
   MaintenanceResult,
   MaintenanceStatus,
   VerifyResult,
@@ -25,6 +26,10 @@ export interface BackupEntryDto {
   size: number;
   path: string;
   owned?: boolean;
+  /** The state of the usability of the copy: valid, invalid or unknown (F02). */
+  validity?: BackupValidity;
+  /** The reason why the copy cannot be restored (F02). */
+  reason?: string;
 }
 
 export interface BackupStatusDto {
@@ -63,10 +68,15 @@ export interface MaintenancePort {
     stamp: string,
   ): Promise<Result<MaintenanceResult>>;
   verify(source: string): Promise<Result<VerifyResult>>;
+  /**
+   * Restores the database from the copy. The fingerprint of the checked
+   * version is mandatory: the restore confirms the exact version of the file
+   * that the user has confirmed (F04).
+   */
   restore(
     folder: string | null,
     source: string,
-    expectedFingerprint?: string,
+    expectedFingerprint: string,
   ): Promise<Result<MaintenanceResult>>;
   chooseFolder(): Promise<Result<string | null>>;
 }
@@ -78,6 +88,8 @@ function toCopy(entry: BackupEntryDto): BackupCopy {
     size: entry.size,
     path: entry.path,
     owned: entry.owned,
+    ...(entry.validity ? { validity: entry.validity } : {}),
+    ...(entry.reason ? { reason: entry.reason } : {}),
   };
 }
 
@@ -137,7 +149,7 @@ export function nativeMaintenancePort(): MaintenancePort {
         const dto = await invoke<MaintenanceResultDto>('restore_backup', {
           folder,
           source,
-          expectedFingerprint: expectedFingerprint ?? null,
+          expectedFingerprint,
         });
         return ok({
           ok: dto.ok,
@@ -178,6 +190,7 @@ function demoCopies(today: string): BackupCopy[] {
       kind: 'daily',
       size: 512 * 1024,
       path: `/Демо/копии/${name}`,
+      validity: 'valid',
     });
   }
   const manual = manualCopyName(`${day(0)}T09-15-00`);
@@ -186,6 +199,7 @@ function demoCopies(today: string): BackupCopy[] {
     kind: 'manual',
     size: 512 * 1024,
     path: `/Демо/копии/${manual}`,
+    validity: 'valid',
   });
   return copies;
 }
@@ -292,10 +306,16 @@ export function demoMaintenancePort(today: string): MaintenancePort {
           retryable: false,
         });
       }
-      if (
-        expectedFingerprint !== undefined &&
-        expectedFingerprint !== `demo:${found.path}:${found.size}`
-      ) {
+      // The checked version of the file is confirmed: a copy that was not
+      // checked cannot be restored (F04).
+      if (!expectedFingerprint) {
+        return err({
+          code: 'RESTORE_NOT_VERIFIED',
+          message: 'Копия не была проверена: сначала проверьте копию и подтвердите восстановление',
+          retryable: false,
+        });
+      }
+      if (expectedFingerprint !== `demo:${found.path}:${found.size}`) {
         return err({
           code: 'SOURCE_CHANGED',
           message: 'Копия изменилась после проверки. Проверьте и подтвердите восстановление снова',

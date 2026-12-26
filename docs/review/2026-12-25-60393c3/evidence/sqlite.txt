@@ -1,0 +1,7 @@
+tmp=false old=false
+owned=true restore=Err(BackupError("Копия не прошла проверку обязательных данных: записей настроек рабочего пространства 0, ожидалась 1"))
+n=2 bytes=368640 time=3.263209ms
+n=11 bytes=368640 time=14.93075ms
+n=31 bytes=368640 time=44.01175ms
+valid_exists=false bad_exists=true
+snapshot={"asOfDay":"[скрыто]","cycles":[{"periods":[{"end":"2026-12-26","start":"[скрыто]"}]}],"notes":[{"body":"2026-12-25","id":"n","scope":"employee_private"}]}

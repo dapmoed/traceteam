@@ -253,6 +253,11 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
     return () => window.clearInterval(id);
   }, [isInjected, loaded, phoneBridge.available, paired, refreshCopy]);
 
+  // The changes of the configuration are applied to the last known state and
+  // are numbered: an old answer does not overwrite a newer choice (F07).
+  const configVersion = useRef(0);
+  const optimisticConfig = useRef<PhoneConfig | null>(null);
+
   const persistConfig = useCallback(
     (patch: Partial<PhoneConfig>): PhoneConfig => {
       if (isInjected) {
@@ -260,12 +265,18 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
         setConfig(next);
         return next;
       }
-      const next = { ...config, ...patch };
+      const base = optimisticConfig.current ?? config;
+      const next = { ...base, ...patch };
+      optimisticConfig.current = next;
+      const version = ++configVersion.current;
       setConfig(next);
       void phoneBridge
         .saveConfig(patch)
         .then((saved) => {
-          if (mounted.current) setConfig(saved);
+          if (!mounted.current) return;
+          if (configVersion.current !== version) return;
+          optimisticConfig.current = saved;
+          setConfig(saved);
         })
         .catch((e) => {
           if (mounted.current) {
@@ -279,9 +290,15 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
 
   const setView = useCallback(
     (view: PhoneView) => {
+      // The week and the calendar of a person are opened on the selected day:
+      // the view and the anchor are sent as one change (F09).
+      if (view !== config.view && (view === 'week' || view === 'employee') && config.day) {
+        persistConfig({ view, anchor: config.day });
+        return;
+      }
       persistConfig({ view });
     },
-    [persistConfig],
+    [config.day, config.view, persistConfig],
   );
 
   const setDay = useCallback(
@@ -311,10 +328,23 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
 
   const setEmployee = useCallback(
     (employeeId: string) => {
-      persistConfig({ employeeId });
+      // The saved person is not in the current snapshot any more: the choice
+      // is dropped and the user is asked to choose another one (F10).
+      persistConfig({ employeeId: employeeId || null });
     },
     [persistConfig],
   );
+
+  // The saved person disappeared from the snapshot: the choice is reset, the
+  // day and the period stay (F10).
+  useEffect(() => {
+    if (!config.employeeId || !ws) return;
+    if (ws.employees.some((employee) => employee.id === config.employeeId)) return;
+    // The reset is scheduled outside the body of the effect: the state of the
+    // screen is not changed synchronously while the effect runs (F10).
+    const timer = setTimeout(() => persistConfig({ employeeId: null }), 0);
+    return () => clearTimeout(timer);
+  }, [config.employeeId, persistConfig, ws]);
 
   const setTheme = useCallback(
     (theme: PhoneConfig['theme']) => {
@@ -580,7 +610,7 @@ export function Phone({ ws: injected, lastSuccessAt = null, onRefresh, onPair, b
               onOpenTask={openTask}
             />
           ) : null}
-          {section === 'team' ? <PhoneTeam ws={ws} day={day} /> : null}
+          {section === 'team' ? <PhoneTeam ws={ws} day={day} onToday={goSnapshotDay} /> : null}
           {section === 'analytics' ? (
             <PhoneAnalytics
               ws={ws}

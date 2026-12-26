@@ -103,7 +103,7 @@ fn clear_journal(db_path: &Path, stamp: &str) {
 
 /// Test-only crash point: a child test process exits without unwinding right
 /// after the phase has become durable.
-fn crash_if_requested(phase: &str) {
+pub(crate) fn crash_if_requested(phase: &str) {
     #[cfg(debug_assertions)]
     {
         if let Ok(requested) = std::env::var("TRACETEAM_TEST_CRASH_PHASE") {
@@ -563,6 +563,28 @@ pub fn verify_restore_source(source: &Path) -> Result<(), BackupError> {
     })();
     let _ = std::fs::remove_dir_all(&temp_dir);
     result
+}
+
+/// Checks the copy and fixes the exact version of the file that was checked
+/// (F04). The source is copied into a temporary file of the operation and the
+/// check is made there, so the copy itself is never changed. The fingerprint
+/// of the source is taken before the check and confirmed right before the
+/// result is given: a file that was replaced during the check is refused.
+pub fn verify_restore_source_with_fingerprint(source: &Path) -> Result<String, BackupError> {
+    let meta = std::fs::symlink_metadata(source)
+        .map_err(|_| err("Файл копии не найден".into()))?;
+    if !meta.file_type().is_file() {
+        return Err(err("Файл копии не найден".into()));
+    }
+    let before = file_fingerprint(source)?;
+    verify_restore_source(source)?;
+    let after = file_fingerprint(source)?;
+    if before != after {
+        return Err(err(
+            "Копия изменилась во время проверки. Проверьте её снова".into(),
+        ));
+    }
+    Ok(before)
 }
 
 fn remove_sidecars(db_path: &Path) {

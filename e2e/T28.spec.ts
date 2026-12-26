@@ -71,28 +71,31 @@ test('T28 review an old meeting is opened from history and exported without chan
   const finishedButton = page.getByTestId('meeting-history').getByRole('button', { name: /завершена/ });
   await expect(finishedButton).not.toHaveCount(0);
   await finishedButton.first().click();
-  await expect(page.getByTestId('meeting-snapshot')).toBeVisible();
+  // The finished meeting of the day and the opened meeting of the history are
+  // both on the screen: the checks of the history are bound to its panel (F08).
+  const historySnapshot = page.getByTestId('meeting-history');
+  await expect(historySnapshot.getByTestId('meeting-snapshot')).toBeVisible();
 
   // The export controls are available for an old meeting.
-  await expect(page.getByTestId('snapshot-save')).toBeEnabled();
-  await expect(page.getByTestId('snapshot-copy')).toBeEnabled();
-  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
-  await expect(page.getByTestId('snapshot-markdown')).toContainText('ОБЩАЯ-СТРОКА-ИСТОРИИ');
+  await expect(historySnapshot.getByTestId('snapshot-save')).toBeEnabled();
+  await expect(historySnapshot.getByTestId('snapshot-copy')).toBeEnabled();
+  await expect(historySnapshot.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+  await expect(historySnapshot.getByTestId('snapshot-markdown')).toContainText('ОБЩАЯ-СТРОКА-ИСТОРИИ');
 
   // The sections can be selected and return to the same Markdown.
-  await page.getByTestId('snapshot-section-stage2').uncheck();
-  await expect(page.getByTestId('snapshot-markdown')).not.toContainText('## Этап 2');
-  await page.getByTestId('snapshot-section-stage2').check();
-  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+  await historySnapshot.getByTestId('snapshot-section-stage2').uncheck();
+  await expect(historySnapshot.getByTestId('snapshot-markdown')).not.toContainText('## Этап 2');
+  await historySnapshot.getByTestId('snapshot-section-stage2').check();
+  await expect(historySnapshot.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
 
   // Copy and save work without changing the stored snapshot.
-  await page.getByTestId('snapshot-copy').click();
+  await historySnapshot.getByTestId('snapshot-copy').click();
   const copied = await page.evaluate(
     () => (window as unknown as { __reviewCopiedText?: () => string | undefined }).__reviewCopiedText?.() ?? null,
   );
   expect(copied).toBe(firstMarkdown);
   const downloadPromise = page.waitForEvent('download');
-  await page.getByTestId('snapshot-save').click();
+  await historySnapshot.getByTestId('snapshot-save').click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.md$/);
 
@@ -105,7 +108,9 @@ test('T28 review an old meeting is opened from history and exported without chan
     .getByRole('button', { name: /завершена/ })
     .first()
     .click();
-  await expect(page.getByTestId('snapshot-markdown')).toHaveText(firstMarkdown ?? '');
+  await expect(
+    page.getByTestId('meeting-history').getByTestId('snapshot-markdown'),
+  ).toHaveText(firstMarkdown ?? '');
 });
 
 test('T28 the history of the meetings shows the finished meeting', async ({ page }) => {

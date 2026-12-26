@@ -12,6 +12,7 @@ import {
   discussedIds,
   employeeGroups,
   employeeProgress,
+  findLastFinishedMeeting,
   findUnfinishedMeeting,
   lastMeetingEnd,
   markDiscussed,
@@ -53,6 +54,10 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const [initial] = useState(() => {
     const baseDay = today ?? ws.asOfDay;
     const draft = findUnfinishedMeeting(ws);
+    // The daily is opened after a finished meeting: the last result is shown
+    // and the next meeting starts only by the explicit action of the user
+    // (F08).
+    const lastFinished = draft ? null : findLastFinishedMeeting(ws);
     const note = draft ? meetingNoteOf(ws, draft.id) : null;
     const initialNotes = draft ? (draft.notes ?? note?.body ?? '') : '';
     const stage: MeetingStage = draft && Number(draft.stage) === 2 ? 'employee' : 'analyst';
@@ -75,6 +80,8 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
       noteId: note?.id ?? null,
       cursorId,
       meeting,
+      finishedId: lastFinished?.id ?? null,
+      viewOnly: Boolean(lastFinished),
     };
   });
 
@@ -85,11 +92,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   const [notes, setNotes] = useState(initial.notes);
-  const [finishedId, setFinishedId] = useState<string | null>(null);
+  const [finishedId, setFinishedId] = useState<string | null>(initial.finishedId);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useState(initial.viewOnly);
+  // The screen is in the mode of the view: no draft is created by the mount
+  // of the screen (F08).
+  const viewOnlyRef = useRef(initial.viewOnly);
   const [noteEmployeeId, setNoteEmployeeId] = useState<string | null>(null);
   const [noteFocusKey, setNoteFocusKey] = useState(0);
 
@@ -109,7 +119,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   const queuedNotesBodyRef = useRef<string | null>(null);
   const queuedNotesPromiseRef = useRef<Promise<SaveOutcome> | null>(null);
   const finishingRef = useRef(false);
-  const finishedRef = useRef(false);
+  const finishedRef = useRef(initial.viewOnly);
   const pendingWritesRef = useRef<Set<Promise<unknown>>>(new Set());
 
   useEffect(() => {
@@ -253,7 +263,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
   );
 
   useEffect(() => {
-    if (!dispatch || meetingIdRef.current) return;
+    if (!dispatch || meetingIdRef.current || viewOnlyRef.current) return;
     void ensureDraft();
   }, [dispatch, ensureDraft]);
 

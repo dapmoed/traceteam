@@ -88,7 +88,11 @@
   grid-template-columns: repeat(var(--phone-days, 63), minmax(0, 1fr));
 }
 .phone-day { border: 0; background: transparent; padding: 0; min-width: 0; cursor: pointer; }
+/* The days of the neighbouring months are outside the header of the overview (F12). */
+.phone-day.is-outside { opacity: 0.35; }
 .phone-day.is-selected { background: var(--accent-soft); border-radius: 2px; }
+.phone-months-hint { font-size: 11px; color: var(--text-muted); margin: 0 0 4px; line-height: 1.3; }
+.phone-exact-day { font-size: 11px; }
 .phone-bar {
   position: absolute; height: 15px; border: 0; border-radius: 3px; color: #10241a;
   font-size: 9px; line-height: 15px; overflow: hidden; padding: 0 2px;
@@ -121,6 +125,11 @@
 .phone-week-bar {
   position: absolute; height: 18px; border: 0; border-radius: 3px; color: #10241a;
   font-size: 9px; line-height: 18px; overflow: hidden; padding: 0 2px; cursor: pointer;
+}
+/* The area of the tap is wider than the visible bar: a one-day bar stays one
+   day wide and is still comfortable to press (F11). */
+.phone-week-bar::after {
+  content: ''; position: absolute; left: -6px; right: -6px; top: -4px; bottom: -4px;
 }
 
 .phone-calendar { display: flex; flex-direction: column; gap: 12px; }
@@ -242,3 +251,20 @@
 .phone-daily-snapshot-head h4 { margin: 0; }
 .phone-daily-snapshot .meeting-markdown { max-width: 100%; overflow-x: auto; }
 .phone-daily-snapshot .meeting-snapshot { min-width: 0; }
+
+/* The nesting of the registry of the phone: the child rows are indented and
+   the lead of a composite task is shown (F14). */
+.phone-task-row-depth-1 {
+  padding-left: 16px;
+}
+.phone-task-row[data-depth='1'] .phone-task-link {
+  color: var(--muted, #5b6472);
+}
+.phone-employee-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.phone-employee-picker select {
+  max-width: 46vw;
+}

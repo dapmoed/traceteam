@@ -329,6 +329,13 @@ export function readConfig(): PhoneConfig {
 }
 
 /** Writes the local configuration of the phone. */
+/**
+ * The queue of the writes of the configuration of the phone (F07). The calls
+ * are applied one after another, so the changes of a quick sequence are all
+ * saved.
+ */
+let configQueue: Promise<unknown> = Promise.resolve();
+
 export function writeConfig(patch: Partial<PhoneConfig>): PhoneConfig {
   const next = { ...readConfig(), ...patch };
   try {
@@ -541,16 +548,26 @@ export function createNativePhoneBridge(
       }
     },
     async saveConfig(patch: Partial<PhoneConfig>) {
-      if (!available()) return writeConfig(patch);
-      try {
-        const raw = await invokeFn('phone_get_config');
-        const current = parseConfigValue(raw);
-        const next = { ...current, ...patch };
-        const saved = await invokeFn('phone_set_config', { config: next });
-        return parseConfigValue(saved ?? next);
-      } catch (e) {
-        throw new Error(normalizeSyncError(e).message);
-      }
+      // The changes are applied one after another to the last saved
+      // configuration: two quick changes do not erase each other (F07).
+      const run = async (): Promise<PhoneConfig> => {
+        if (!available()) return writeConfig(patch);
+        try {
+          const raw = await invokeFn('phone_get_config');
+          const current = parseConfigValue(raw);
+          const next = { ...current, ...patch };
+          const saved = await invokeFn('phone_set_config', { config: next });
+          return parseConfigValue(saved ?? next);
+        } catch (e) {
+          throw new Error(normalizeSyncError(e).message);
+        }
+      };
+      const result = configQueue.then(run, run);
+      configQueue = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
     },
     async refresh(acceptGeneration: boolean) {
       if (!available()) return noNative<PhoneRefreshResult>();

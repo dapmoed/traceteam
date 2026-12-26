@@ -1,0 +1,12 @@
+const {chromium}=require(process.cwd()+'/node_modules/playwright');
+(async()=>{let b=await chromium.launch();try{let p=await b.newPage({viewport:{width:1024,height:640}});p.on('pageerror',e=>console.log(e.message));await p.goto('http://localhost:15469/?history=3y',{waitUntil:'networkidle'});await p.getByText('Аналитика',{exact:true}).first().click();await p.getByTestId('analytics-period-from').waitFor();
+const measure=async(date)=>p.evaluate(async date=>{let input=document.querySelector('[data-testid=analytics-period-from]');let st=performance.now();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,date);input.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return [Math.round(performance.now()-st),document.querySelectorAll('*').length,document.querySelectorAll('circle').length]},date);
+await measure('2023-12-15');
+// The table of the numbers by days is opened: it shows the cost of the table.
+await p.getByTestId('timeline-numbers-toggle').click();
+await p.waitForTimeout(300);
+console.log('with the table open:');
+for(let i=0;i<3;i++) console.log('2023-12-15',await measure('2023-12-16'));
+console.log('elements', await p.evaluate(()=>document.querySelectorAll('*').length));
+console.log('rows of the numbers', await p.evaluate(()=>document.querySelectorAll('[data-testid^=timeline-day-]').length));
+}finally{await b.close()}})()

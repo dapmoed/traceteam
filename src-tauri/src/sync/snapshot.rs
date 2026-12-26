@@ -293,6 +293,14 @@ fn redact_private_event(value: &mut Value) {
     }
 }
 
+/// The fields whose text comes from a note. Only these fields are cleaned
+/// with the text of the private notes: the working fields — the dates, the
+/// identifiers, the statuses, the keys and the names — are never touched, even
+/// when they repeat the text of a note (F05).
+fn is_note_text_field(key: &str) -> bool {
+    matches!(key, "body" | "comment")
+}
+
 fn hide_private_text(text: &str, bodies: &[String]) -> String {
     let mut out = text.to_string();
     for body in bodies {
@@ -314,18 +322,21 @@ fn hide_private_text(text: &str, bodies: &[String]) -> String {
 fn scrub_serialized_strings(value: &Value, bodies: &[String]) -> Value {
     match value {
         Value::String(text) => {
+            // A serialized structure is cleaned inside; the plain text of a
+            // working field is not touched (F05).
             let trimmed = text.trim();
             if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
                     let cleaned = scrub_serialized_strings(&parsed, bodies);
                     if cleaned != parsed {
                         return Value::String(
-                            serde_json::to_string(&cleaned).unwrap_or_else(|_| hide_private_text(text, bodies)),
+                            serde_json::to_string(&cleaned)
+                                .unwrap_or_else(|_| text.clone()),
                         );
                     }
                 }
             }
-            Value::String(hide_private_text(text, bodies))
+            Value::String(text.clone())
         }
         Value::Array(items) => Value::Array(
             items.iter().map(|item| scrub_serialized_strings(item, bodies)).collect(),
@@ -339,6 +350,10 @@ fn scrub_serialized_strings(value: &Value, bodies: &[String]) -> Value {
                     && item.as_str().map(|text| !text.is_empty()).unwrap_or(false)
                 {
                     out.insert(key.clone(), Value::String(HIDDEN.to_string()));
+                } else if is_note_text_field(key) {
+                    // The text of a note is cleaned; the other fields are kept
+                    // as they are (F05).
+                    out.insert(key.clone(), scrub_note_text(item, bodies));
                 } else {
                     out.insert(key.clone(), scrub_serialized_strings(item, bodies));
                 }
@@ -346,6 +361,29 @@ fn scrub_serialized_strings(value: &Value, bodies: &[String]) -> Value {
             Value::Object(out)
         }
         other => other.clone(),
+    }
+}
+
+/// Cleans one field of a note. The value may be a string or a serialized
+/// structure with the text of the notes.
+fn scrub_note_text(value: &Value, bodies: &[String]) -> Value {
+    match value {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                    let cleaned = scrub_serialized_strings(&parsed, bodies);
+                    if cleaned != parsed {
+                        return Value::String(
+                            serde_json::to_string(&cleaned)
+                                .unwrap_or_else(|_| hide_private_text(text, bodies)),
+                        );
+                    }
+                }
+            }
+            Value::String(hide_private_text(text, bodies))
+        }
+        other => scrub_serialized_strings(other, bodies),
     }
 }
 
@@ -424,6 +462,62 @@ pub fn read_only_payload_value(workspace: &Value) -> Value {
     scrub(&payload)
 }
 
+/// Checks the working fields of the payload before the active version is
+/// switched: the types, the dates and the agreement with the header of the
+/// snapshot (F05). A snapshot that does not pass the check never replaces the
+/// readable pair of the copy.
+pub fn validate_payload_structure(
+    payload: &Value,
+    header: &SnapshotV1,
+) -> Result<(), SnapshotError> {
+    let mismatch = |what: &str| {
+        SnapshotError::new(
+            "SNAPSHOT_INVALID",
+            format!("Снимок не согласован с рабочей моделью: {what}"),
+        )
+    };
+    if let Some(dataset_id) = payload.get("datasetId").and_then(Value::as_str) {
+        if dataset_id != header.dataset_id {
+            return Err(mismatch("набор данных"));
+        }
+    }
+    if let Some(generation_id) = payload.get("generationId").and_then(Value::as_str) {
+        if generation_id != header.generation_id {
+            return Err(mismatch("поколение"));
+        }
+    }
+    if let Some(rev) = payload.get("rev").and_then(Value::as_i64) {
+        if rev != header.rev {
+            return Err(mismatch("ревизия"));
+        }
+    }
+    let as_of_day = payload.get("asOfDay").and_then(Value::as_str).unwrap_or("");
+    if !crate::util::is_date_only(as_of_day) {
+        return Err(mismatch("рабочий день"));
+    }
+    if as_of_day != header.as_of_day {
+        return Err(mismatch("рабочий день"));
+    }
+    if let Some(cycles) = payload.get("cycles").and_then(Value::as_array) {
+        for cycle in cycles {
+            let Some(periods) = cycle.get("periods").and_then(Value::as_array) else {
+                continue;
+            };
+            for period in periods {
+                let start = period.get("start").and_then(Value::as_str).unwrap_or("");
+                let end = period.get("end").and_then(Value::as_str).unwrap_or("");
+                if !crate::util::is_date_only(start) || !crate::util::is_date_only(end) {
+                    return Err(mismatch("период работы"));
+                }
+                if start > end {
+                    return Err(mismatch("период работы"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The payload of the snapshot: one shared policy for the first and the
 /// following snapshots (see [`read_only_payload_value`]).
 pub fn read_only_payload(ws: &WorkspaceDto) -> Value {
@@ -446,7 +540,7 @@ pub fn build_snapshot(
     let ws = read_workspace(&tx)
         .map_err(|e| SnapshotError::new("SNAPSHOT_READ_FAILED", format!("Не удалось прочитать данные: {}", e.message)))?;
     let payload = read_only_payload(&ws);
-    Ok(SnapshotV1 {
+    let snapshot = SnapshotV1 {
         schema_version: SNAPSHOT_SCHEMA_VERSION,
         server_id: server_id.to_string(),
         dataset_id: ws.dataset_id,
@@ -455,7 +549,12 @@ pub fn build_snapshot(
         created_at: created_at.to_string(),
         as_of_day: ws.as_of_day,
         payload,
-    })
+    };
+    // The working fields are checked before the snapshot leaves the desktop
+    // (F05).
+    validate_payload_structure(&snapshot.payload, &snapshot)
+        .map_err(|e| SnapshotError::new("SNAPSHOT_INVALID", e.message))?;
+    Ok(snapshot)
 }
 
 /// The manifest of the transmitted bytes.

@@ -89,12 +89,18 @@ test('T27 review the finish is disabled after completion and the next meeting is
   await expect(page.getByTestId('daily-finish')).toBeDisabled();
   await expect(page.getByTestId('daily-finish-status')).toContainText('Встреча завершена');
 
-  // The next meeting of the same day is a new draft with a new id.
+  // The next meeting of the same day is a new draft with a new id, and it
+  // starts only by the explicit action of the user (F08).
   await page.getByTestId('nav-team').click();
   await page.getByTestId('nav-daily').click();
   await expect(page.getByTestId('daily-screen')).toBeVisible();
-  await page.getByTestId('daily-finish').click();
+  // The finished meeting is shown for reading, the new one is not started
+  // without the explicit action.
+  await expect(page.getByTestId('daily-finish')).toBeDisabled();
   await expect(page.getByTestId('meeting-snapshot')).toBeVisible();
+  await page.getByTestId('daily-start-next').click();
+  await expect(page.getByTestId('daily-finish')).toBeEnabled();
+  await expect(page.getByTestId('meeting-snapshot')).toHaveCount(0);
 
   await page.getByTestId('daily-history').click();
   await expect(page.getByTestId('meeting-history').getByRole('button')).toHaveCount(2);

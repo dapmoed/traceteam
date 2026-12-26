@@ -1,0 +1,14 @@
+fixture: 365 copies, 368640 bytes each
+scan n=2 listed=2 time_us=8013 verify_checks=2
+scan n=11 listed=11 time_us=44038 verify_checks=11
+scan n=31 listed=31 time_us=120734 verify_checks=31
+scan n=365 listed=365 time_us=1759294 verify_checks=365
+rotate keep=30 removed=335 time_us=4031413 verify_checks=1095
+daily_backup keep=30 lock_hold_us=3532825 verify_checks=1100
+scan repeat_us=[70605, 70077, 70033, 69217, 69594]
+
+Снято до F01/F02/F18 на 60393c3: debug-сборка Rust, macOS arm64, одна
+фикстура (365 копий по 368 640 байт), verify_checks — число полных проверок
+целостности (счётчик добавлен в db/backup.rs, на поведение не влияет).
+Удержание db.lock измеряется по полному пути run_backup: до исправления вся
+ротация шла под общей блокировкой базы.

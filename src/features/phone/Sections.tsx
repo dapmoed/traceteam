@@ -17,6 +17,7 @@ import { STATUS_RU, selectEmployeePrivateNotes } from '../../application/notes';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import { formatLastSuccess } from './lastSuccess';
 import { isValidDateOnly, periodLabel, previousPeriod, startOfWeek } from '../analytics/period';
+import { fullDateLabel } from './grid';
 import { Filters } from '../analytics/Filters';
 import { Totals, WorkTypes } from '../analytics/Totals';
 import { Timeline } from '../analytics/Timeline';
@@ -158,19 +159,37 @@ export function PhoneTasks({
       ) : (
         <ul className="phone-task-rows" data-testid="phone-task-rows">
           {rows.map((row) => (
-            <li key={row.task.id} data-testid={`phone-registry-row-${row.task.jiraKey ?? row.task.id}`}>
+            <li
+              key={row.task.id}
+              className={`phone-task-row phone-task-row-depth-${row.depth}`}
+              data-depth={row.depth}
+              data-testid={`phone-registry-row-${row.task.jiraKey ?? row.task.id}`}
+            >
               <button
                 type="button"
                 className="phone-task-link"
                 data-testid={`phone-registry-${row.task.jiraKey ?? row.task.id}`}
                 onClick={() => onOpenTask(row.task.id)}
               >
+                {row.depth > 0 ? '↳ ' : ''}
                 {row.task.jiraKey ? `${row.task.jiraKey} · ` : ''}
                 {row.task.title}
               </button>
               <span className="muted">
-                {STATUS_RU[row.status] ?? row.status} · {row.employeeName ?? 'без исполнителя'}
+                {STATUS_RU[row.status] ?? row.status} ·{' '}
+                {/* The lead of a composite task and the executor of a work are
+                    both shown: the rows of the parent and of the child are not
+                    alike any more (F14). */}
+                {row.kind === 'composite'
+                  ? `ведущий: ${row.leadAnalystName ?? 'не назначен'}`
+                  : row.employeeName ?? 'без исполнителя'}
               </span>
+              {row.context && row.parentTask ? (
+                <span className="muted" data-testid={`phone-registry-parent-${row.task.id}`}>
+                  В составе: {row.parentTask.jiraKey ? `${row.parentTask.jiraKey} · ` : ''}
+                  {row.parentTask.title}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -180,7 +199,16 @@ export function PhoneTasks({
 }
 
 /** The team of the phone: the employees, their load and their notes. */
-export function PhoneTeam({ ws, day }: { ws: Workspace; day: DateOnly }) {
+export function PhoneTeam({
+  ws,
+  day,
+  onToday,
+}: {
+  ws: Workspace;
+  day: DateOnly;
+  /** The return to the day of the snapshot (F13). */
+  onToday?: () => void;
+}) {
   // Один расчёт на день: сумма загрузки и строки по сотрудникам берутся из
   // одного и того же отчёта analyticsView (R28).
   const view = useMemo(
@@ -221,8 +249,18 @@ export function PhoneTeam({ ws, day }: { ws: Workspace; day: DateOnly }) {
         })}
       </ul>
       <p className="muted" data-testid="phone-team-load">
-        Общая загрузка за день: {load.minutes} мин
+        Общая загрузка за {fullDateLabel(day)}: {load.minutes} мин
       </p>
+      {onToday ? (
+        <button
+          type="button"
+          className="btn phone-today-button"
+          data-testid="phone-team-today"
+          onClick={onToday}
+        >
+          К дню снимка
+        </button>
+      ) : null}
     </section>
   );
 }

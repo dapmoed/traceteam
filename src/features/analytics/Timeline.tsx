@@ -1,5 +1,5 @@
 /** Graph of the transitions of the period with its numbers (T31). */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
 import type { AnalyticsView } from '../../application/analytics';
 import type { ReportTimelinePoint } from '../../domain/statistics';
@@ -17,6 +17,50 @@ const RIGHT = 16;
 const TOP = 14;
 const BOTTOM = 28;
 const MAX_LABELS = 8;
+/**
+ * The markers of the graph are thinned by the visible width of the chart: a
+ * year would create two thousand points and slow the screen down. The exact
+ * numbers stay in the table under the graph and in the export (F19).
+ */
+const MIN_MARKER_GAP = 6;
+const MAX_MARKERS = Math.max(2, Math.floor((WIDTH - LEFT - RIGHT) / MIN_MARKER_GAP) + 1);
+
+/**
+ * The maximum of both series by one pass: the values of a long period are not
+ * unpacked into the arguments of Math.max (F19).
+ */
+export function chartMaxValue(points: ReportTimelinePoint[]): number {
+  let max = 1;
+  for (const point of points) {
+    if (point.created > max) max = point.created;
+    if (point.closed > max) max = point.closed;
+  }
+  return max;
+}
+
+/**
+ * The indexes of the markers of the graph: the ends, the extremes of both
+ * series and the even spacing by the visible width of the chart. The exact
+ * numbers of every day stay in the table and in the export (F19).
+ */
+export function markerIndexes(points: ReportTimelinePoint[], limit: number): number[] {
+  const total = points.length;
+  if (total === 0) return [];
+  if (total <= limit) return points.map((_, index) => index);
+  const step = (total - 1) / (limit - 1);
+  const indexes = new Set<number>();
+  for (let index = 0; index < limit; index += 1) indexes.add(Math.round(index * step));
+  indexes.add(total - 1);
+  let maxCreated = 0;
+  let maxClosed = 0;
+  for (let index = 0; index < total; index += 1) {
+    if (points[index].created > points[maxCreated].created) maxCreated = index;
+    if (points[index].closed > points[maxClosed].closed) maxClosed = index;
+  }
+  indexes.add(maxCreated);
+  indexes.add(maxClosed);
+  return [...indexes].sort((a, b) => a - b);
+}
 
 export function Timeline({ view, periodText }: TimelineProps) {
   const [showNumbers, setShowNumbers] = useState(false);
@@ -26,7 +70,7 @@ export function Timeline({ view, periodText }: TimelineProps) {
   // the table before the user asks for them.
   const collapsibleNumbers = points.length > 31;
   // Both series share one zero-based scale, so equal values have equal heights.
-  const maxValue = Math.max(1, ...points.flatMap((point) => [point.created, point.closed]));
+  const maxValue = chartMaxValue(points);
   const chartBottom = HEIGHT - BOTTOM;
   const chartTop = TOP;
   const yOf = (value: number) => chartBottom - (value / maxValue) * (chartBottom - chartTop);
@@ -51,6 +95,10 @@ export function Timeline({ view, periodText }: TimelineProps) {
     }
     if (points.length > 1) labelIndexes.add(points.length - 1);
   }
+  // The markers of the graph: the ends, the extremes of both series and the
+  // even spacing by the visible width of the chart (F19).
+  const markers = useMemo(() => markerIndexes(points, MAX_MARKERS), [points]);
+
   const ticks = [...new Set([0, Math.ceil(maxValue / 2), maxValue])].sort((a, b) => a - b);
 
   return (
@@ -101,38 +149,42 @@ export function Timeline({ view, periodText }: TimelineProps) {
               <path d={closedPath} className="an-line an-line-closed" fill="none" />
             </>
           ) : null}
-          {points.map((point, index) => (
-            <g key={point.day}>
-              <circle
-                cx={xOf(index)}
-                cy={yOf(point.created)}
-                r="3"
-                className="an-dot-created"
-                data-day={point.day}
-                data-series="created"
-                data-value={point.created}
-              />
-              <circle
-                cx={xOf(index)}
-                cy={yOf(point.closed)}
-                r="3"
-                className="an-dot-closed"
-                data-day={point.day}
-                data-series="closed"
-                data-value={point.closed}
-              />
-              {labelIndexes.has(index) ? (
-                <text
-                  x={xOf(index)}
-                  y={HEIGHT - 9}
-                  className="an-axis-label an-x-label"
-                  data-testid="timeline-x-label"
-                  textAnchor="middle"
-                >
-                  {formatRu(point.day, true)}
-                </text>
-              ) : null}
-            </g>
+          {markers.map((index) => {
+            const point = points[index];
+            return (
+              <g key={point.day}>
+                <circle
+                  cx={xOf(index)}
+                  cy={yOf(point.created)}
+                  r="3"
+                  className="an-dot-created"
+                  data-day={point.day}
+                  data-series="created"
+                  data-value={point.created}
+                />
+                <circle
+                  cx={xOf(index)}
+                  cy={yOf(point.closed)}
+                  r="3"
+                  className="an-dot-closed"
+                  data-day={point.day}
+                  data-series="closed"
+                  data-value={point.closed}
+                />
+              </g>
+            );
+          })}
+          {[...labelIndexes].map((index) => (
+            <text
+              key={points[index].day}
+              x={xOf(index)}
+              y={HEIGHT - 9}
+              className="an-axis-label an-x-label"
+              data-testid="timeline-x-label"
+              textAnchor="middle"
+            >
+              {formatRu(points[index].day, true)}
+            </text>
           ))}
         </svg>
       ) : (

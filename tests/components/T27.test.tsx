@@ -162,9 +162,13 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     expect(meetings[0].finalSnapshotJson).toBeTruthy();
     expect(meetings[0].finalSnapshotJson).toContain('"discussed":1');
 
-    // The next meeting of the same day is a new draft with its own id.
+    // The next meeting of the same day starts only by the explicit action of
+    // the user (F08): the finished result is shown until then.
     view.unmount();
     render(<Harness store={store} />);
+    expect(await screen.findByTestId('daily-start-next')).toBeInTheDocument();
+    expect(unfinished(store.getWorkspace())).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('daily-start-next'));
     await waitFor(() => expect(unfinished(store.getWorkspace())).toHaveLength(1));
     const secondId = unfinished(store.getWorkspace())[0].id;
     expect(secondId).not.toBe(firstId);
@@ -310,21 +314,26 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     });
     const { store } = wired(ws0);
     render(<Harness store={store} />);
-    await waitFor(() => expect(unfinished(store.getWorkspace())).toHaveLength(1));
+    // The finished meeting of the previous day is shown; the next one starts
+    // by the explicit action of the user (F08).
+    expect(await screen.findByTestId('daily-start-next')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('daily-history'));
-    fireEvent.click(await screen.findByTestId('meeting-history-meeting-old'));
-    expect(await screen.findByTestId('meeting-snapshot')).toBeInTheDocument();
-    expect(screen.getByTestId('snapshot-save')).toBeEnabled();
-    expect(screen.getByTestId('snapshot-copy')).toBeEnabled();
+    // The result of the last finished meeting is shown on the screen, the
+    // history opens the chosen one apart (F08).
+    const history = screen.getByTestId('meeting-history');
+    fireEvent.click(await within(history).findByTestId('meeting-history-meeting-old'));
+    expect(await within(history).findByTestId('meeting-snapshot')).toBeInTheDocument();
+    expect(within(history).getByTestId('snapshot-save')).toBeEnabled();
+    expect(within(history).getByTestId('snapshot-copy')).toBeEnabled();
 
-    const markdown = screen.getByTestId('snapshot-markdown').textContent;
-    const stage2 = screen.getByTestId('snapshot-section-stage2');
+    const markdown = within(history).getByTestId('snapshot-markdown').textContent;
+    const stage2 = within(history).getByTestId('snapshot-section-stage2');
     fireEvent.click(stage2);
-    expect(screen.getByTestId('snapshot-section-stage2')).not.toBeChecked();
-    fireEvent.click(screen.getByTestId('snapshot-section-stage2'));
-    expect(screen.getByTestId('snapshot-section-stage2')).toBeChecked();
-    expect(screen.getByTestId('snapshot-markdown').textContent).toBe(markdown);
+    expect(within(history).getByTestId('snapshot-section-stage2')).not.toBeChecked();
+    fireEvent.click(within(history).getByTestId('snapshot-section-stage2'));
+    expect(within(history).getByTestId('snapshot-section-stage2')).toBeChecked();
+    expect(within(history).getByTestId('snapshot-markdown').textContent).toBe(markdown);
     // The stored snapshot itself is not changed by reading and exporting.
     expect(store.getWorkspace().meetings.find((m) => m.id === 'meeting-old')?.finalSnapshotJson).toBe(storedSnapshot);
   });
@@ -355,6 +364,8 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     });
     const { store } = wired(ws0);
     render(<Harness store={store} />);
+    // The next meeting is started explicitly (F08).
+    fireEvent.click(await screen.findByTestId('daily-start-next'));
     await waitFor(() => expect(unfinished(store.getWorkspace())).toHaveLength(1));
     expect(unfinished(store.getWorkspace())[0].id).not.toBe('meeting-old');
     // The finished meeting is not the unfinished draft.
@@ -451,6 +462,8 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     });
     resumed.unmount();
     render(<Harness store={store} />);
+    // The next meeting starts only by the explicit action of the user (F08).
+    fireEvent.click(await screen.findByTestId('daily-start-next'));
     await waitFor(() =>
       expect(store.getWorkspace().meetings.filter((m) => !m.endedAt && !m.finalSnapshotJson)).toHaveLength(1),
     );
@@ -514,6 +527,7 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     });
     view.unmount();
     render(<Harness store={store} />);
+    fireEvent.click(await screen.findByTestId('daily-start-next'));
     await waitFor(() =>
       expect(store.getWorkspace().meetings.filter((m) => !m.endedAt && !m.finalSnapshotJson)).toHaveLength(1),
     );
@@ -581,6 +595,7 @@ describe('T27 the draft of the daily (review #14, #15, #16)', () => {
     // The next meeting uses the new day and the exact end of the previous one.
     view.unmount();
     render(<Harness store={store} />);
+    fireEvent.click(await screen.findByTestId('daily-start-next'));
     await waitFor(() => expect(unfinished(store.getWorkspace())).toHaveLength(1));
     const next = unfinished(store.getWorkspace())[0];
     expect(next.id).not.toBe(draftId);

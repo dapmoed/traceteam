@@ -4,9 +4,28 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::util::is_date_only;
+
+thread_local! {
+    /// The number of the full checks of the copies in this thread (F18). The
+    /// rotation must not repeat the check of the same bytes several times: the
+    /// counter makes the number of the checks observable in the tests and in
+    /// the measurements. The counter is per thread, so the parallel tests do
+    /// not add their checks to each other.
+    static VERIFY_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of the full checks of the copies in this thread.
+pub fn verify_count() -> u64 {
+    VERIFY_COUNT.with(|count| count.get())
+}
+
+/// Adds one to the counter of the full checks of the copies.
+pub(crate) fn count_verify() {
+    VERIFY_COUNT.with(|count| count.set(count.get() + 1));
+}
 
 #[derive(Debug)]
 pub struct BackupError(pub String);
@@ -68,6 +87,7 @@ pub(crate) fn with_read_only_no_sidecars<T>(
 
 /// Verify integrity and foreign keys of a database file.
 pub fn verify_database_file(path: &Path) -> Result<(), BackupError> {
+    count_verify();
     with_read_only_no_sidecars(path, |conn| {
         let integrity: String = conn
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -120,6 +140,9 @@ fn check_readable_copy(path: &Path) -> Result<u64, BackupError> {
 }
 
 /// Writes a verified temporary copy of the live database next to `dest`.
+/// The temporary file has a unique name and is created exclusively, so a
+/// foreign file with the same name is never touched (F01). The file is closed
+/// and checked before it is published.
 fn write_verified_tmp(conn: &Connection, dest: &Path) -> Result<PathBuf, BackupError> {
     let parent = dest.parent().ok_or_else(|| BackupError("Некорректный путь копии".into()))?;
     if !parent.is_dir() {
@@ -129,10 +152,26 @@ fn write_verified_tmp(conn: &Connection, dest: &Path) -> Result<PathBuf, BackupE
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| BackupError("Некорректное имя копии".into()))?;
-    let tmp: PathBuf = parent.join(format!(".{file_name}.tmp"));
-    if is_regular_file(&tmp) {
-        let _ = std::fs::remove_file(&tmp);
+    let mut tmp: Option<PathBuf> = None;
+    for _ in 0..64 {
+        let candidate = parent.join(unique_artifact_name(file_name, "tmp"));
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => {
+                // The name is reserved exclusively and the file is closed: the
+                // copy is written into a path of this operation only.
+                drop(file);
+                tmp = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(BackupError(format!("Не удалось создать временную копию: {error}")));
+            }
+        }
     }
+    let tmp = tmp.ok_or_else(|| {
+        BackupError("Не удалось создать временную копию: имя занято другим процессом".into())
+    })?;
     let result = (|| -> Result<(), BackupError> {
         {
             let mut dst = Connection::open(&tmp)
@@ -152,6 +191,7 @@ fn write_verified_tmp(conn: &Connection, dest: &Path) -> Result<PathBuf, BackupE
     match result {
         Ok(()) => Ok(tmp),
         Err(error) => {
+            // Only the artifacts of this operation are cleaned.
             let _ = std::fs::remove_file(&tmp);
             remove_sidecars(&tmp);
             Err(error)
@@ -159,10 +199,21 @@ fn write_verified_tmp(conn: &Connection, dest: &Path) -> Result<PathBuf, BackupE
     }
 }
 
+/// The name of a temporary artifact of the operation: it is unique, so the
+/// files of other processes and of other operations are never overwritten
+/// (F01).
+fn unique_artifact_name(file_name: &str, kind: &str) -> String {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    format!(".{file_name}.{kind}-{}", &token[..12])
+}
+
 /// Replaces `dest` with the verified temporary file. Only a regular file of
 /// the expected dataset may be replaced when `owner` is set; any other file
 /// at that path is a conflict and stays untouched.
 fn publish_replace(tmp: &Path, dest: &Path, owner: Option<&str>) -> Result<u64, BackupError> {
+    // Test-only crash point: the child test process stops right before the
+    // publication of the copy (F01).
+    crate::db::restore::crash_if_requested("backup_before_publish");
     let parent = dest.parent().ok_or_else(|| BackupError("Некорректный путь копии".into()))?;
     let file_name = dest
         .file_name()
@@ -184,11 +235,10 @@ fn publish_replace(tmp: &Path, dest: &Path, owner: Option<&str>) -> Result<u64, 
             }
         }
     }
-    let old = parent.join(format!(".{file_name}.old"));
-    if is_regular_file(&old) {
-        let _ = std::fs::remove_file(&old);
-    }
     let had_dest = fs::symlink_metadata(dest).is_ok();
+    // The former copy is moved aside under a name of this operation: a foreign
+    // file with the fixed name `.old` is never deleted (F01).
+    let old = parent.join(unique_artifact_name(file_name, "old"));
     if had_dest {
         std::fs::rename(dest, &old).map_err(|e| {
             let _ = std::fs::remove_file(tmp);
@@ -318,6 +368,43 @@ pub enum BackupKind {
     Safety,
 }
 
+/// The state of the usability of a copy (F02). The ownership of a copy and its
+/// usability are two different things: a copy of another dataset is not ours,
+/// and a copy of our dataset can be unusable (the mandatory data is missing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupValidity {
+    /// The copy can be restored.
+    Valid,
+    /// The copy is readable, but it cannot be restored: the mandatory data of
+    /// the workspace is missing or damaged.
+    Invalid,
+    /// The copy could not be checked: no access to the file or an unreadable
+    /// file. The result of the check is unknown, so the copy is kept.
+    Unknown,
+}
+
+impl BackupValidity {
+    /// The name of the state for the interface.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BackupValidity::Valid => "valid",
+            BackupValidity::Invalid => "invalid",
+            BackupValidity::Unknown => "unknown",
+        }
+    }
+}
+
+/// The result of the check of one copy.
+#[derive(Debug, Clone)]
+pub struct CopyProbe {
+    /// The dataset of the copy, if it could be read.
+    pub dataset_id: Option<String>,
+    /// The state of the usability of the copy.
+    pub validity: BackupValidity,
+    /// The reason of the refusal, shown to the user.
+    pub reason: Option<String>,
+}
+
 /// One copy of the database in the folder of the copies.
 #[derive(Debug, Clone)]
 pub struct BackupEntry {
@@ -325,9 +412,13 @@ pub struct BackupEntry {
     pub kind: BackupKind,
     pub name: String,
     pub size: u64,
-    /// The copy is a regular verified database of the current dataset; only
-    /// such daily copies may be removed by the rotation (R01).
+    /// The copy is a regular database of the current dataset; only such daily
+    /// copies may be removed by the rotation (R01).
     pub owned: bool,
+    /// The copy can be restored (F02).
+    pub validity: BackupValidity,
+    /// The reason why the copy cannot be restored (F02).
+    pub reason: Option<String>,
 }
 
 /// The name of the daily copy of the day.
@@ -395,8 +486,146 @@ pub fn backup_belongs_to(path: &Path, dataset_id: &str) -> bool {
     backup_dataset_id(path).as_deref() == Some(dataset_id)
 }
 
+/// The result of the check of the copy.
+enum ProbeFailure {
+    /// The copy cannot be restored.
+    Invalid(String),
+    /// The copy could not be checked.
+    Unknown(String),
+}
+
+/// Checks one copy of the database without changing it (F02). The file is
+/// opened read-only: the integrity, the foreign keys and the mandatory rows of
+/// the workspace are checked in one pass. The check of the application
+/// structure is the same one that `verify_restore_source` uses, so the state
+/// of the copy and the result of the restore agree.
+pub fn probe_copy(path: &Path) -> CopyProbe {
+    if !is_regular_file(path) {
+        return CopyProbe {
+            dataset_id: None,
+            validity: BackupValidity::Unknown,
+            reason: Some("Файл копии не найден или не является обычным файлом".into()),
+        };
+    }
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) => {
+            return CopyProbe {
+                dataset_id: None,
+                validity: BackupValidity::Unknown,
+                reason: Some(format!("Не удалось прочитать сведения о копии: {error}")),
+            }
+        }
+    };
+    if meta.len() == 0 {
+        return CopyProbe {
+            dataset_id: None,
+            validity: BackupValidity::Invalid,
+            reason: Some("Копия пустая: файл нулевого размера".into()),
+        };
+    }
+    let wal = sidecar_path(path, "-wal");
+    let shm = sidecar_path(path, "-shm");
+    let had_wal = wal.exists();
+    let had_shm = shm.exists();
+    let mut dataset: Option<String> = None;
+    let outcome = (|| -> Result<String, ProbeFailure> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| ProbeFailure::Unknown(format!("Не удалось открыть копию базы: {e}")))?;
+        count_verify();
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|e| ProbeFailure::Unknown(format!("Проверка целостности не выполнена: {e}")))?;
+        if integrity != "ok" {
+            return Err(ProbeFailure::Invalid(format!("Копия повреждена: {integrity}")));
+        }
+        let mut stmt = conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(|e| ProbeFailure::Unknown(format!("Ошибка проверки внешних ключей: {e}")))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| ProbeFailure::Unknown(format!("Ошибка проверки внешних ключей: {e}")))?;
+        if rows
+            .next()
+            .map_err(|e| ProbeFailure::Unknown(e.to_string()))?
+            .is_some()
+        {
+            return Err(ProbeFailure::Invalid(
+                "Копия содержит нарушения внешних ключей".into(),
+            ));
+        }
+        drop(rows);
+        drop(stmt);
+        // The set of the copy is read before the check of the mandatory rows:
+        // the ownership of the copy and its usability are separate things
+        // (F02).
+        let dataset_id: String = conn
+            .query_row("SELECT dataset_id FROM meta WHERE id = 1", [], |row| row.get(0))
+            .map_err(|e| ProbeFailure::Invalid(format!("Нет набора данных копии: {e}")))?;
+        if dataset_id.trim().is_empty() {
+            return Err(ProbeFailure::Invalid("В копии не указан набор данных".into()));
+        }
+        dataset = Some(dataset_id.clone());
+        let meta_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))
+            .map_err(|e| ProbeFailure::Invalid(format!("Нет метаданных копии: {e}")))?;
+        if meta_count != 1 {
+            return Err(ProbeFailure::Invalid(format!(
+                "Записей метаданных {meta_count}, ожидалась 1"
+            )));
+        }
+        let settings_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM workspace_settings", [], |row| row.get(0))
+            .map_err(|e| ProbeFailure::Invalid(format!("Нет настроек копии: {e}")))?;
+        if settings_count != 1 {
+            return Err(ProbeFailure::Invalid(format!(
+                "Записей настроек рабочего пространства {settings_count}, ожидалась 1"
+            )));
+        }
+        Ok(dataset_id)
+    })();
+    if !had_wal {
+        let _ = std::fs::remove_file(&wal);
+    }
+    if !had_shm {
+        let _ = std::fs::remove_file(&shm);
+    }
+    match outcome {
+        Ok(dataset_id) => CopyProbe {
+            dataset_id: Some(dataset_id),
+            validity: BackupValidity::Valid,
+            reason: None,
+        },
+        Err(ProbeFailure::Invalid(reason)) => CopyProbe {
+            dataset_id: dataset,
+            validity: BackupValidity::Invalid,
+            reason: Some(reason),
+        },
+        Err(ProbeFailure::Unknown(reason)) => CopyProbe {
+            dataset_id: dataset,
+            validity: BackupValidity::Unknown,
+            reason: Some(reason),
+        },
+    }
+}
+
+/// The identity of a copy that is read without the full check: the dataset of
+/// the copy and the size and the time of the file. It is used right before the
+/// deletion of a candidate: the file must still be the same one (F18).
+fn quick_identity(path: &Path) -> Result<(String, u64, SystemTime), String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let dataset_id: String = conn
+        .query_row("SELECT dataset_id FROM meta WHERE id = 1", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok((dataset_id, meta.len(), modified))
+}
+
 /// The copies of the database in the folder. Only regular files with a known
-/// name are listed; symlinks, directories and unknown names are skipped.
+/// name are listed; symlinks, directories and unknown names are skipped. The
+/// ownership and the usability of every copy are checked once (F02).
 pub fn list_backups_for_dataset(dir: &Path, dataset_id: Option<&str>) -> Vec<BackupEntry> {
     let mut entries: Vec<BackupEntry> = Vec::new();
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -410,11 +639,20 @@ pub fn list_backups_for_dataset(dir: &Path, dataset_id: Option<&str>) -> Vec<Bac
         if !meta.file_type().is_file() {
             continue;
         }
+        let probe = probe_copy(&path);
         let owned = match dataset_id {
-            Some(expected) => backup_belongs_to(&path, expected),
-            None => kind != BackupKind::Daily || backup_dataset_id(&path).is_some(),
+            Some(expected) => probe.dataset_id.as_deref() == Some(expected),
+            None => kind != BackupKind::Daily || probe.dataset_id.is_some(),
         };
-        entries.push(BackupEntry { path, kind, name, size: meta.len(), owned });
+        entries.push(BackupEntry {
+            path,
+            kind,
+            name,
+            size: meta.len(),
+            owned,
+            validity: probe.validity,
+            reason: probe.reason,
+        });
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     entries
@@ -425,74 +663,154 @@ pub fn list_backups(dir: &Path) -> Vec<BackupEntry> {
     list_backups_for_dataset(dir, None)
 }
 
+/// The names of the copies in the folder. The walk is cheap: the files are not
+/// opened and not checked. It is used to confirm that the file chosen by the
+/// user is one of the copies of the resolved folder (F03).
+pub fn backup_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return names;
+    };
+    for item in read.flatten() {
+        let path = item.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|n| n.to_string()) else { continue };
+        if classify(&name).is_none() {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort();
+    names
+}
+
+/// The result of the rotation of the daily copies.
+#[derive(Debug, Clone, Default)]
+pub struct RotationReport {
+    /// The number of the removed copies.
+    pub removed: usize,
+    /// The copies that cannot be restored: they are kept and shown (F02).
+    pub invalid: Vec<String>,
+    /// The copies whose deletion was postponed: no access to the file or the
+    /// file has changed since the check (F02, F18).
+    pub deferred: Vec<String>,
+}
+
 /// The daily copies that are older than the given number are removed. The
-/// manual copies are never removed by the rotation. Only verified copies of
-/// the same dataset are removed; unknown, damaged, symlinked or foreign files
-/// stay (R01).
-pub fn rotate_daily_copies(dir: &Path, keep: usize, dataset_id: &str) -> Result<usize, BackupError> {
+/// manual copies are never removed by the rotation. Only the copies of the
+/// same dataset that can be restored are counted and removed; unknown,
+/// damaged, symlinked or foreign files stay (R01, F02).
+pub fn rotate_daily_copies(dir: &Path, keep: usize, dataset_id: &str) -> Result<RotationReport, BackupError> {
     rotate_daily_copies_protected(dir, keep, dataset_id, None)
 }
 
-fn rotate_daily_copies_protected(
+/// The rotation of the daily copies with the protection of one file. The walk
+/// of the folder and the check of the copies happen outside the lock of the
+/// working database (F18): the check of every copy is made once and the
+/// candidate is checked again right before its deletion.
+pub fn rotate_daily_copies_protected(
     dir: &Path,
     keep: usize,
     dataset_id: &str,
     protect: Option<&Path>,
-) -> Result<usize, BackupError> {
+) -> Result<RotationReport, BackupError> {
     let keep = keep.max(1);
-    let mut daily: Vec<BackupEntry> = list_backups_for_dataset(dir, Some(dataset_id))
-        .into_iter()
-        .filter(|entry| entry.kind == BackupKind::Daily && entry.owned)
-        .collect();
-    if daily.len() <= keep {
-        return Ok(0);
-    }
-    daily.sort_by(|a, b| a.name.cmp(&b.name));
-    // Validate every candidate before removing any of them.
-    let mut candidates = Vec::new();
-    for entry in daily {
-        if protect.map(|path| path == entry.path).unwrap_or(false) {
+    let mut report = RotationReport::default();
+    // 1. The names and the sizes of the daily copies: the check of the files is
+    //    made once, outside the lock of the working database.
+    let mut candidates: Vec<(PathBuf, String, u64, SystemTime)> = Vec::new();
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Ok(report);
+    };
+    for item in read.flatten() {
+        let path = item.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|n| n.to_string()) else { continue };
+        if classify(&name) != Some(BackupKind::Daily) {
             continue;
         }
-        if !entry.path.is_file()
-            || !is_regular_file(&entry.path)
-            || classify(&entry.name) != Some(BackupKind::Daily)
-            || !backup_belongs_to(&entry.path, dataset_id)
-        {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_file() {
             continue;
         }
-        candidates.push(entry);
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        candidates.push((path, name, meta.len(), modified));
     }
-    // `remaining` is the number of owned daily copies including the protected
-    // one; it is recomputed from the folder to keep the limit exact.
-    let mut remaining = list_backups_for_dataset(dir, Some(dataset_id))
-        .into_iter()
-        .filter(|entry| entry.kind == BackupKind::Daily && entry.owned)
-        .count();
-    let mut removed = 0;
-    for entry in candidates {
-        if remaining <= keep {
-            break;
+    candidates.sort_by(|a, b| a.1.cmp(&b.1));
+
+    // 2. One check of every copy. The limit counts only the own copies that can
+    //    be restored: a damaged copy does not take the place of a good one.
+    let mut usable: Vec<(PathBuf, String, u64, SystemTime)> = Vec::new();
+    for (path, name, size, modified) in candidates {
+        let probe = probe_copy(&path);
+        if probe.validity == BackupValidity::Invalid {
+            report.invalid.push(name);
+            continue;
         }
-        match std::fs::remove_file(&entry.path) {
-            Ok(()) => {
-                remaining -= 1;
-                removed += 1;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                remaining -= 1;
+        if probe.validity == BackupValidity::Unknown {
+            report.deferred.push(name);
+            continue;
+        }
+        if probe.dataset_id.as_deref() != Some(dataset_id) {
+            // The copy of another dataset: it is not ours and it stays.
+            continue;
+        }
+        usable.push((path, name, size, modified));
+    }
+    if usable.len() <= keep {
+        return Ok(report);
+    }
+    let excess = usable.len() - keep;
+    for (path, name, size, modified) in usable.into_iter().take(excess) {
+        if protect.map(|protected| protected == path).unwrap_or(false) {
+            continue;
+        }
+        // 3. The candidate is checked right before the deletion: the file must
+        //    still be the same one and it must still belong to the set.
+        match quick_identity(&path) {
+            Ok((id, current_size, current_modified)) => {
+                if id != dataset_id || current_size != size || current_modified != modified {
+                    report.deferred.push(name);
+                    continue;
+                }
             }
             Err(error) => {
-                return Err(BackupError(format!("Не удалось удалить устаревшую копию: {error}")));
+                report.deferred.push(format!("{name}: {error}"));
+                continue;
+            }
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => report.removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                // The deletion is postponed: the copy stays and is reported.
+                report.deferred.push(format!("{name}: {error}"));
             }
         }
     }
-    Ok(removed)
+    Ok(report)
 }
 
 /// Creates the daily copy of the day and rotates the older daily copies. The
 /// rotation happens only after a successful copy: a failure keeps every copy.
 pub fn run_daily_backup(conn: &Connection, dir: &Path, keep: usize, day: &str) -> Result<BackupEntry, BackupError> {
+    let entry = run_daily_backup_copy(conn, dir, day)?;
+    rotate_daily_copies_protected(dir, keep, &current_dataset_id(conn)?, Some(&entry.path))?;
+    let size_after = check_readable_copy(&entry.path).map_err(|e| {
+        BackupError(format!("Новая копия не подтверждена после ротации: {}", e.0))
+    })?;
+    Ok(BackupEntry { size: size_after.max(entry.size), ..entry })
+}
+
+/// Creates the daily copy of the day without touching the other copies. The
+/// rotation is a separate step: it is made outside the lock of the working
+/// database (F18).
+///
+/// A file of the same name that cannot be restored is not overwritten: the
+/// reason is reported and the file stays as it is (F02).
+pub fn run_daily_backup_copy(conn: &Connection, dir: &Path, day: &str) -> Result<BackupEntry, BackupError> {
     if !is_date_only(day) {
         return Err(BackupError(format!("Некорректная дата дневной копии: {day}")));
     }
@@ -502,24 +820,30 @@ pub fn run_daily_backup(conn: &Connection, dir: &Path, keep: usize, day: &str) -
     let dataset_id = current_dataset_id(conn)?;
     let name = daily_file_name(day);
     let dest = dir.join(&name);
-    if fs::symlink_metadata(&dest).is_ok() && !backup_belongs_to(&dest, &dataset_id) {
-        return Err(BackupError(format!(
-            "Файл {name} занят другим файлом или копией другого набора; копия не записана"
-        )));
+    if fs::symlink_metadata(&dest).is_ok() {
+        let probe = probe_copy(&dest);
+        if probe.dataset_id.as_deref() != Some(dataset_id.as_str()) {
+            return Err(BackupError(format!(
+                "Файл {name} занят другим файлом или копией другого набора; копия не записана"
+            )));
+        }
+        if probe.validity != BackupValidity::Valid {
+            let reason = probe.reason.unwrap_or_else(|| "копия не прошла проверку".into());
+            return Err(BackupError(format!(
+                "Файл {name} непригоден для восстановления ({reason}); копия не записана, файл сохранён"
+            )));
+        }
     }
     let tmp = write_verified_tmp(conn, &dest)?;
     let size = publish_replace(&tmp, &dest, Some(&dataset_id))?;
-    // The new copy must stay readable after the rotation as well.
-    rotate_daily_copies_protected(dir, keep, &dataset_id, Some(&dest))?;
-    let size_after = check_readable_copy(&dest).map_err(|e| {
-        BackupError(format!("Новая копия не подтверждена после ротации: {}", e.0))
-    })?;
     Ok(BackupEntry {
         path: dest,
         kind: BackupKind::Daily,
         name,
-        size: size_after.max(size),
+        size,
         owned: true,
+        validity: BackupValidity::Valid,
+        reason: None,
     })
 }
 
@@ -545,7 +869,7 @@ pub fn run_manual_backup(conn: &Connection, dir: &Path, stamp: &str) -> Result<B
         .map(|n| n.to_string())
         .ok_or_else(|| BackupError("Некорректное имя ручной копии".into()))?;
     let size = check_readable_copy(&dest)?;
-    Ok(BackupEntry { path: dest, kind: BackupKind::Manual, name, size, owned: true })
+    Ok(BackupEntry { path: dest, kind: BackupKind::Manual, name, size, owned: true, validity: BackupValidity::Valid, reason: None })
 }
 
 /// Whether the copy of the day is missing: the application was closed and the

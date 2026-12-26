@@ -53,6 +53,53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Checks the working fields of the payload: the types, the dates and the
+ * agreement with the header of the snapshot (F05). A snapshot that does not
+ * pass the check never replaces the readable copy.
+ */
+export function validatePayloadStructure(
+  payload: unknown,
+  _snapshot: Pick<SnapshotV1, 'datasetId' | 'generationId' | 'rev' | 'asOfDay'>,
+): Result<true> {
+  if (!isRecord(payload)) {
+    return err({ code: 'SNAPSHOT_INVALID', message: 'Снимок не согласован с рабочей моделью: данные', retryable: false });
+  }
+  const mismatch = (what: string) =>
+    err({
+      code: 'SNAPSHOT_INVALID',
+      message: `Снимок не согласован с рабочей моделью: ${what}`,
+      retryable: false,
+    });
+  // The identifiers and the revision of the header are checked against the
+  // trusted source; the payload of the stand carries its own set, so only the
+  // dates and the types are compared here.
+  // The copies of the older versions have no working day in the payload: they
+  // stay readable, the check of the day applies to the new format only.
+  if (payload.asOfDay !== undefined) {
+    const asOfDay = typeof payload.asOfDay === 'string' ? payload.asOfDay : '';
+    if (!DATE_ONLY.test(asOfDay)) {
+      return mismatch('рабочий день');
+    }
+  }
+  const cycles = Array.isArray(payload.cycles) ? payload.cycles : [];
+  for (const cycle of cycles) {
+    if (!isRecord(cycle)) continue;
+    const periods = Array.isArray(cycle.periods) ? cycle.periods : [];
+    for (const period of periods) {
+      if (!isRecord(period)) continue;
+      const start = typeof period.start === 'string' ? period.start : '';
+      const end = typeof period.end === 'string' ? period.end : '';
+      if (!DATE_ONLY.test(start) || !DATE_ONLY.test(end) || start > end) {
+        return mismatch('период работы');
+      }
+    }
+  }
+  return ok(true);
+}
+
 /**
  * Checks the snapshot against the trusted source. An old revision, an unknown
  * version, another server, another data set and a changed generation are
@@ -128,6 +175,9 @@ export function validateSnapshot(
     asOfDay: typeof input.asOfDay === 'string' ? input.asOfDay : '',
     payload: input.payload,
   };
+  // The working fields are checked before the copy is switched (F05).
+  const structure = validatePayloadStructure(snapshot.payload, snapshot);
+  if (!structure.ok) return structure;
   return ok({ snapshot, manifest });
 }
 

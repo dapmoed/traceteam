@@ -139,6 +139,9 @@ export function EmployeeNotes({
       at: stamp,
     };
     const operationId = gate.begin(JSON.stringify(command));
+    // The version of the input is captured at the sending: the answer of the
+    // operation clears only the text that was sent (F06).
+    const sent = { body: draft.body, date: draft.date, time: draft.time };
     void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
         gate.failed(operationId, res.error.code);
@@ -147,7 +150,15 @@ export function EmployeeNotes({
       }
       gate.done(operationId);
       setErrorFor(null);
-      setDrafts((prev) => ({ ...prev, [employeeId]: EMPTY_DRAFT }));
+      setDrafts((prev) => {
+        const current = prev[employeeId];
+        if (!current) return prev;
+        if (current.body !== sent.body || current.date !== sent.date || current.time !== sent.time) {
+          // A newer input is in the field: it is kept (F06).
+          return prev;
+        }
+        return { ...prev, [employeeId]: EMPTY_DRAFT };
+      });
     });
   }, [disabled, dispatch, draft, employeeId, gate, setErrorFor]);
 
@@ -204,6 +215,9 @@ export function EmployeeNotes({
       at: stamp,
     };
     const operationId = gate.begin(JSON.stringify(command));
+    // The version of the edited text is captured at the sending: the editor
+    // closes only over the text that was sent (F06).
+    const sent = { body: edit.body, date: edit.date, time: edit.time };
     void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
         gate.failed(operationId, res.error.code);
@@ -212,9 +226,19 @@ export function EmployeeNotes({
       }
       gate.done(operationId);
       setErrorFor(null);
-      cancelEdit();
+      setEdits((prev) => {
+        const current = prev[employeeId];
+        if (!current) return prev;
+        if (current.body !== sent.body || current.date !== sent.date || current.time !== sent.time) {
+          // A newer text is in the editor: it stays and can be sent again.
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[employeeId];
+        return next;
+      });
     });
-  }, [cancelEdit, disabled, dispatch, edit, employeeId, gate, setErrorFor]);
+  }, [disabled, dispatch, edit, employeeId, gate, setErrorFor]);
 
   const remove = useCallback(
     (noteId: string) => {

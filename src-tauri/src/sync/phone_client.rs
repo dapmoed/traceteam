@@ -11,7 +11,7 @@
 //! is switched atomically. An interrupted publication leaves the previous
 //! consistent pair in place. The previous pair of files without the pointer is
 //! still readable and is upgraded on the next successful refresh (R15).
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,9 @@ use crate::sync::manifest::sha256_hex;
 use crate::sync::pairing::{
     pair_device, DeviceSummary, PairedDevice, PairingPayload, PROTOCOL_VERSION,
 };
-use crate::sync::snapshot::{validate_snapshot, SnapshotV1, TrustedSource};
+use crate::sync::snapshot::{
+    validate_payload_structure, validate_snapshot, SnapshotV1, TrustedSource,
+};
 use crate::sync::SyncError;
 
 /// The prefix of the account of the paired session in the secret storage.
@@ -146,6 +148,38 @@ pub enum PublishFault {
 
 thread_local! {
     static PUBLISH_FAULT: RefCell<Option<PublishFault>> = const { RefCell::new(None) };
+}
+
+thread_local! {
+    /// The number of the checksums of the body of the copy in this thread (F20).
+    static COPY_HASHES: Cell<u64> = const { Cell::new(0) };
+    /// The number of the full parses of the body of the copy in this thread (F20).
+    static COPY_PARSES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts the checksum of the body of the copy.
+fn count_copy_hash(checksum: String) -> String {
+    COPY_HASHES.with(|cell| cell.set(cell.get() + 1));
+    checksum
+}
+
+/// The number of the checksums of the body of the copy in this thread (F20).
+#[doc(hidden)]
+pub fn copy_hash_count() -> u64 {
+    COPY_HASHES.with(|cell| cell.get())
+}
+
+/// The number of the full parses of the body of the copy in this thread (F20).
+#[doc(hidden)]
+pub fn copy_parse_count() -> u64 {
+    COPY_PARSES.with(|cell| cell.get())
+}
+
+/// Sets the counters of the body of the copy to zero (the checks of F20).
+#[doc(hidden)]
+pub fn reset_copy_counters() {
+    COPY_HASHES.with(|cell| cell.set(0));
+    COPY_PARSES.with(|cell| cell.set(0));
 }
 
 /// Sets (or clears) the publication fault of the current thread for the
@@ -334,14 +368,14 @@ fn read_pointer_pair(copy_path: &Path) -> Option<(SnapshotV1, PhoneSyncMeta, Str
     let (copy_file, meta_file) = version_paths_for(copy_path, &pointer.version);
     let copy_bytes = std::fs::read(&copy_file).ok()?;
     let meta_text = std::fs::read_to_string(&meta_file).ok()?;
-    let copy_sha = sha256_hex(&copy_bytes);
+    let copy_sha = count_copy_hash(sha256_hex(&copy_bytes));
     if pointer.copy_sha256.is_empty() || pointer.copy_sha256 != copy_sha {
         return None;
     }
     if pointer.meta_sha256.is_empty() || sha256_hex(meta_text.as_bytes()) != pointer.meta_sha256 {
         return None;
     }
-    let snapshot: SnapshotV1 = serde_json::from_slice(&copy_bytes).ok()?;
+    let snapshot: SnapshotV1 = parse_copy_body(&copy_bytes)?;
     let meta: PhoneSyncMeta = serde_json::from_str(&meta_text).ok()?;
     if meta.rev != snapshot.rev
         || meta.generation_id != snapshot.generation_id
@@ -360,6 +394,13 @@ fn read_pointer_pair(copy_path: &Path) -> Option<(SnapshotV1, PhoneSyncMeta, Str
     }
     let copy_text = String::from_utf8(copy_bytes).ok()?;
     Some((snapshot, meta, copy_text))
+}
+
+/// The full parse of the body of the copy: it is counted for the checks of
+/// F20.
+fn parse_copy_body(copy_bytes: &[u8]) -> Option<SnapshotV1> {
+    COPY_PARSES.with(|cell| cell.set(cell.get() + 1));
+    serde_json::from_slice(copy_bytes).ok()
 }
 
 /// The paths of the files of the active versioned pair (for diagnostics and
@@ -484,6 +525,10 @@ pub fn publish_snapshot_version(
     copy_json: &str,
     mut meta: PhoneSyncMeta,
 ) -> Result<PhoneSyncMeta, SyncError> {
+    // The working fields of the new copy are checked before it is written: an
+    // invalid snapshot does not replace the readable pair (F05).
+    validate_payload_structure(&snapshot.payload, snapshot)
+        .map_err(|e| SyncError::new("COPY_FAILED", e.message))?;
     let copy_bytes = copy_json.as_bytes();
     let copy_sha = sha256_hex(copy_bytes);
     meta.copy_sha256 = copy_sha.clone();
@@ -599,10 +644,45 @@ pub fn publish_snapshot_version(
     Ok(meta)
 }
 
-/// The local state of the copy for the refresh: the readable snapshot, the
-/// known version and whether the active pair passed the integrity check.
+/// The identity of the local copy: the fields of the confirmed pair. The
+/// metadata of a confirmed pair carries the fields of its body, so the poll
+/// reads the identity without parsing the body of the copy (F20).
+#[derive(Clone)]
+struct LocalIdentity {
+    server_id: String,
+    dataset_id: String,
+    rev: i64,
+    generation_id: String,
+    as_of_day: String,
+}
+
+impl LocalIdentity {
+    fn of_meta(meta: &PhoneSyncMeta) -> Self {
+        Self {
+            server_id: meta.server_id.clone(),
+            dataset_id: meta.dataset_id.clone(),
+            rev: meta.rev,
+            generation_id: meta.generation_id.clone(),
+            as_of_day: meta.as_of_day.clone(),
+        }
+    }
+
+    fn of_snapshot(snapshot: &SnapshotV1) -> Self {
+        Self {
+            server_id: snapshot.server_id.clone(),
+            dataset_id: snapshot.dataset_id.clone(),
+            rev: snapshot.rev,
+            generation_id: snapshot.generation_id.clone(),
+            as_of_day: snapshot.as_of_day.clone(),
+        }
+    }
+}
+
+/// The local state of the copy for the refresh: the known version, the
+/// identity of the local copy and whether the active pair passed the
+/// integrity check.
 struct LocalState {
-    snapshot: Option<SnapshotV1>,
+    identity: Option<LocalIdentity>,
     meta: Option<PhoneSyncMeta>,
     intact: bool,
 }
@@ -610,13 +690,33 @@ struct LocalState {
 fn load_local_state(copy_path: &Path, meta_path: &Path) -> LocalState {
     let dir = parent_of(copy_path);
     if dir.join(PHONE_ACTIVE_FILE).exists() {
-        if let Some((snapshot, meta, copy_text)) = read_pointer_pair(copy_path) {
-            let intact = !meta.copy_sha256.is_empty()
-                && meta.copy_sha256 == sha256_hex(copy_text.as_bytes())
-                && !meta.snapshot_sha256.is_empty()
-                && meta.snapshot_size > 0;
+        // The confirmed pair of the copy and its metadata (F20): the metadata
+        // is small and is checked first, the body of the copy is read once
+        // and its checksum is counted once. The JSON of the body is not
+        // parsed: the identity of the pair is in the metadata.
+        let confirmed = read_pointer_from(copy_path).and_then(|pointer| {
+            let (copy_file, meta_file) = version_paths_for(copy_path, &pointer.version);
+            let meta_text = std::fs::read_to_string(&meta_file).ok()?;
+            if pointer.meta_sha256.is_empty()
+                || sha256_hex(meta_text.as_bytes()) != pointer.meta_sha256
+            {
+                return None;
+            }
+            let meta: PhoneSyncMeta = serde_json::from_str(&meta_text).ok()?;
+            let copy_bytes = std::fs::read(&copy_file).ok()?;
+            let copy_sha = count_copy_hash(sha256_hex(&copy_bytes));
+            if pointer.copy_sha256.is_empty() || pointer.copy_sha256 != copy_sha {
+                return None;
+            }
+            if meta.copy_sha256.is_empty() || meta.copy_sha256 != copy_sha {
+                return None;
+            }
+            Some(meta)
+        });
+        if let Some(meta) = confirmed {
+            let intact = !meta.snapshot_sha256.is_empty() && meta.snapshot_size > 0;
             return LocalState {
-                snapshot: Some(snapshot),
+                identity: Some(LocalIdentity::of_meta(&meta)),
                 meta: Some(meta),
                 intact,
             };
@@ -625,15 +725,19 @@ fn load_local_state(copy_path: &Path, meta_path: &Path) -> LocalState {
         // the refresh repairs the copy and still respects the generation
         // confirmation.
         return LocalState {
-            snapshot: None,
+            identity: None,
             meta: read_known_meta_in_dir(dir),
             intact: false,
         };
     }
+    // The legacy pair of two files without the pointer: the body is read and
+    // parsed, because the metadata of the old storage is not confirmed by any
+    // checksum (R15).
     let copy_text = std::fs::read_to_string(copy_path).ok();
-    let snapshot = copy_text
-        .as_ref()
-        .and_then(|text| serde_json::from_str::<SnapshotV1>(text).ok());
+    let snapshot = copy_text.as_ref().and_then(|text| {
+        COPY_PARSES.with(|cell| cell.set(cell.get() + 1));
+        serde_json::from_str::<SnapshotV1>(text).ok()
+    });
     let parsed_meta = std::fs::read_to_string(meta_path)
         .ok()
         .and_then(|text| serde_json::from_str::<PhoneSyncMeta>(&text).ok());
@@ -668,7 +772,7 @@ fn load_local_state(copy_path: &Path, meta_path: &Path) -> LocalState {
         parsed_meta
     };
     LocalState {
-        snapshot,
+        identity: snapshot.as_ref().map(LocalIdentity::of_snapshot),
         meta,
         intact: false,
     }
@@ -720,15 +824,15 @@ fn refresh_attempt(
     // The copy of another computer (after a new pairing) does not gate the
     // new computer: the new trust is established by the pairing itself.
     let existing = local
-        .snapshot
+        .identity
         .as_ref()
-        .filter(|snapshot| snapshot.server_id == session.server_id);
+        .filter(|identity| identity.server_id == session.server_id);
     let known = local.meta.as_ref().filter(|meta| {
         if !meta.server_id.is_empty() {
             meta.server_id == session.server_id
         } else {
             existing
-                .map(|snapshot| snapshot.server_id == session.server_id)
+                .map(|identity| identity.server_id == session.server_id)
                 .unwrap_or(true)
         }
     });
@@ -741,8 +845,8 @@ fn refresh_attempt(
                 "Снимок получен от другого компьютера",
             ));
         }
-        if let Some(snapshot) = existing {
-            if manifest.dataset_id != snapshot.dataset_id {
+        if let Some(identity) = existing {
+            if manifest.dataset_id != identity.dataset_id {
                 return Err(SyncError::new(
                     "SNAPSHOT_DATASET_MISMATCH",
                     "Снимок принадлежит другому набору данных",
@@ -774,11 +878,11 @@ fn refresh_attempt(
             }
             let local_intact = local.intact
                 && existing
-                    .map(|snapshot| {
-                        snapshot.rev == meta.rev
-                            && snapshot.generation_id == meta.generation_id
-                            && snapshot.as_of_day == meta.as_of_day
-                            && snapshot.dataset_id == manifest.dataset_id
+                    .map(|identity| {
+                        identity.rev == meta.rev
+                            && identity.generation_id == meta.generation_id
+                            && identity.as_of_day == meta.as_of_day
+                            && identity.dataset_id == manifest.dataset_id
                     })
                     .unwrap_or(false);
             if !generation_changed

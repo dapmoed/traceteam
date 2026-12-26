@@ -25,22 +25,35 @@ interface DesktopState {
 export function Desktop() {
   const [state, setState] = useState<DesktopState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  // The number of the attempts of the first read: the retry repeats it (F17).
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     const adapter = createTauriAdapter();
     void adapter.readWorkspace().then((res) => {
       if (cancelled) return;
+      setLoading(false);
       if (!res.ok) {
         setLoadError(res.error.message);
         return;
       }
+      setLoadError(null);
       setState({ ws: res.value, store: new WorkspaceStore(adapter, res.value) });
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  /** The repeated read of the workspace after a failure (F17). */
+  const retry = useCallback(() => {
+    if (loading) return;
+    setLoadError(null);
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  }, [loading]);
 
   const store = state?.store ?? null;
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
@@ -132,9 +145,35 @@ export function Desktop() {
 
   return (
     <Shell
-      renderSection={({ section, onNavigate }) =>
-        section === 'planner' ? (
-          state ? (
+      renderSection={({ section, onNavigate }) => {
+        // The state of the load is above the choice of the section: every
+        // section shows the reason and the retry after a failure of the first
+        // read (F17).
+        if (!state) {
+          return (
+            <section className="placeholder-screen" data-testid="workspace-loading">
+              <h2>{loadError ? 'Не удалось открыть базу данных' : 'Загрузка…'}</h2>
+              {loadError ? (
+                <p data-testid="workspace-load-error" role="alert">
+                  {loadError}
+                </p>
+              ) : null}
+              {loadError ? (
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="workspace-retry"
+                  disabled={loading}
+                  onClick={retry}
+                >
+                  Повторить
+                </button>
+              ) : null}
+            </section>
+          );
+        }
+        return (
+          section === 'planner' ? (
             <Planner
               key={generationKey}
               ws={state.ws}
@@ -148,22 +187,11 @@ export function Desktop() {
                 setFocusEmployeeId(null);
               }}
             />
-          ) : (
-            <section className="placeholder-screen" data-testid="planner-loading">
-              <h2>{loadError ? 'Планировщик недоступен' : 'Загрузка…'}</h2>
-              {loadError && <p>{loadError}</p>}
-            </section>
           )
-        ) : section === 'daily' ? (
-          state ? (
+          : section === 'daily' ? (
             <Daily key={generationKey} ws={state.ws} dispatch={dispatch} />
-          ) : (
-            <section className="placeholder-screen" data-testid="daily-loading">
-              <h2>Загрузка…</h2>
-            </section>
           )
-        ) : section === 'team' ? (
-          state ? (
+          : section === 'team' ? (
             <Team
               key={generationKey}
               ws={state.ws}
@@ -173,26 +201,16 @@ export function Desktop() {
                 onNavigate('planner');
               }}
             />
-          ) : (
-            <section className="placeholder-screen" data-testid="team-loading">
-              <h2>Загрузка…</h2>
-            </section>
           )
-        ) : section === 'settings' ? (
-          state ? (
+          : section === 'settings' ? (
             <Settings
               ws={state.ws}
               dispatch={dispatch}
               onRestoreBegin={beginRestore}
               onRestoreEnd={endRestore}
             />
-          ) : (
-            <section className="placeholder-screen" data-testid="settings-loading">
-              <h2>Загрузка…</h2>
-            </section>
           )
-        ) : section === 'register' ? (
-          state ? (
+          : section === 'register' ? (
             <Register
               key={generationKey}
               ws={state.ws}
@@ -202,23 +220,15 @@ export function Desktop() {
                 onNavigate('planner');
               }}
             />
-          ) : (
-            <section className="placeholder-screen" data-testid="register-loading">
-              <h2>Загрузка…</h2>
-            </section>
           )
-        ) : section === 'analytics' ? (
-          state ? (
+          : section === 'analytics' ? (
             <Dashboard key={generationKey} ws={state.ws} />
-          ) : (
-            <section className="placeholder-screen" data-testid="analytics-loading">
-              <h2>Загрузка…</h2>
-            </section>
           )
-        ) : (
-          <Offline section={section} onNavigate={onNavigate} />
-        )
-      }
+          : (
+            <Offline section={section} onNavigate={onNavigate} />
+          )
+        );
+      }}
     />
   );
 }

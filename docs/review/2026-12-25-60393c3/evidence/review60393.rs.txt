@@ -1,0 +1,58 @@
+use std::{fs, time::Instant};
+use traceteam_lib::db::{
+    backup::*,
+    migrate::{migrate_connection, MigrateOptions},
+    restore::verify_restore_source,
+};
+#[test]
+fn review() {
+    let dir = std::env::temp_dir().join(format!("tt-review-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let p = dir.join("main.db");
+    let mut c = rusqlite::Connection::open(&p).unwrap();
+    migrate_connection(&mut c, Some(&p), &MigrateOptions::new("2026-12-25")).unwrap();
+    let t = dir.join(".traceteam-2026-12-25.db.tmp");
+    let o = dir.join(".traceteam-2026-12-25.db.old");
+    for f in [&t, &o] {
+        fs::write(f, "sentinel").unwrap();
+    }
+    let a = run_daily_backup(&c, &dir, 30, "2026-12-25").unwrap();
+    println!("tmp={} old={}", t.exists(), o.exists());
+    let id = current_dataset_id(&c).unwrap();
+    let bad = rusqlite::Connection::open(&a.path).unwrap();
+    bad.execute("DELETE FROM workspace_settings", []).unwrap();
+    drop(bad);
+    println!(
+        "owned={} restore={:?}",
+        backup_belongs_to(&a.path, &id),
+        verify_restore_source(&a.path)
+    );
+    for i in 1..=30 {
+        let name = dir.join(format!("traceteam-2026-11-{i:02}.db"));
+        backup_database(&c, &name).unwrap();
+        if [1, 10, 30].contains(&i) {
+            let start = Instant::now();
+            let n = list_backups_for_dataset(&dir, Some(&id)).len();
+            println!(
+                "n={n} bytes={} time={:?}",
+                fs::metadata(name).unwrap().len(),
+                start.elapsed()
+            );
+        }
+    }
+    let valid = run_daily_backup(&c, &dir, 30, "2026-12-24").unwrap();
+    let newest = run_daily_backup(&c, &dir, 2, "2026-12-26").unwrap();
+    assert!(verify_restore_source(&newest.path).is_ok());
+    println!(
+        "valid_exists={} bad_exists={}",
+        valid.path.exists(),
+        a.path.exists()
+    );
+    let v = serde_json::json!({"asOfDay":"2026-12-25","notes":[{"id":"n","scope":"employee_private","body":"2026-12-25"}],"cycles":[{"periods":[{"start":"2026-12-25","end":"2026-12-26"}]}]});
+    println!(
+        "snapshot={}",
+        traceteam_lib::sync::read_only_payload_value(&v)
+    );
+    drop(c);
+    fs::remove_dir_all(dir).unwrap();
+}

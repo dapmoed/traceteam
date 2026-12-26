@@ -1090,8 +1090,9 @@ describe('T37 the screen of the phone', () => {
     render(<Phone ws={ws} />);
     fireEvent.click(screen.getByTestId('phone-nav-team'));
     await waitFor(() => expect(screen.getByTestId('phone-team')).toBeInTheDocument());
+    // The day of the shown load is named next to the total (F13).
     expect(screen.getByTestId('phone-team-load')).toHaveTextContent(
-      `Общая загрузка за день: ${expected.load.minutes} мин`,
+      `Общая загрузка за 9 декабря 2026: ${expected.load.minutes} мин`,
     );
     for (const employee of ws.employees) {
       const row = expected.report.utilization.find((item) => item.employeeId === employee.id);
@@ -1112,7 +1113,7 @@ describe('T37 the screen of the phone', () => {
     const sunday = analyticsView(ws, reportFilter({ from: '2026-12-13', to: '2026-12-13' }));
     expect(sunday.load.availableMin).toBe(0);
     expect(screen.getByTestId('phone-team-load')).toHaveTextContent(
-      `Общая загрузка за день: ${sunday.load.minutes} мин`,
+      `Общая загрузка за 13 декабря 2026: ${sunday.load.minutes} мин`,
     );
     for (const employee of ws.employees) {
       const row = sunday.report.utilization.find((item) => item.employeeId === employee.id);
@@ -1828,5 +1829,55 @@ describe('T37 the real branch of the phone (review #06, #39)', () => {
     expect(refresh).toHaveBeenLastCalledWith(true);
     await waitFor(() => expect(screen.getByTestId('phone-sync-notice')).toHaveTextContent('ревизия 1'));
     expect(screen.queryByTestId('phone-confirm-generation')).toBeNull();
+  });
+});
+
+describe('F07 the quick changes of the settings of the phone', () => {
+  it('F07 two quick changes are both saved', async () => {
+    // The configuration of the device: the writes are delayed, so both calls
+    // read the same base without the queue (F07).
+    let stored = { view: 'twoMonths', employeeId: null, day: null, anchor: null, theme: 'system' };
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'phone_get_config') {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { ...stored };
+      }
+      if (cmd === 'phone_set_config') {
+        const config = args?.config as Record<string, unknown>;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        stored = { ...stored, ...config } as typeof stored;
+        return { ...stored };
+      }
+      return null;
+    });
+    const bridge = createNativePhoneBridge({ available: true, invoke });
+
+    const [week, day] = await Promise.all([
+      bridge.saveConfig({ view: 'week' }),
+      bridge.saveConfig({ day: '2026-12-09' }),
+    ]);
+    expect(week.view).toBe('week');
+    expect(day.view).toBe('week');
+    expect(day.day).toBe('2026-12-09');
+    expect(stored.view).toBe('week');
+    expect(stored.day).toBe('2026-12-09');
+  });
+
+  it('F07 the last change of one field wins', async () => {
+    let stored = { view: 'twoMonths', employeeId: null, day: null, anchor: null, theme: 'system' };
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'phone_get_config') return { ...stored };
+      if (cmd === 'phone_set_config') {
+        const config = args?.config as Record<string, unknown>;
+        stored = { ...stored, ...config } as typeof stored;
+        return { ...stored };
+      }
+      return null;
+    });
+    const bridge = createNativePhoneBridge({ available: true, invoke });
+    await bridge.saveConfig({ theme: 'dark' });
+    const saved = await bridge.saveConfig({ theme: 'light' });
+    expect(saved.theme).toBe('light');
+    expect(stored.theme).toBe('light');
   });
 });

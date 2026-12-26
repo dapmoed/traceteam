@@ -43,7 +43,7 @@ fn period(id: &str, start: &str, end: &str, work_days: i64) -> serde_json::Value
 /// Composite parent with two atomic children, one of them planned.
 fn setup(conn: &mut Connection) -> String {
     let gen = read_workspace(conn).unwrap().generation_id;
-    let mut writes = vec![
+    let writes = vec![
         w(
             "employee",
             "upsert",

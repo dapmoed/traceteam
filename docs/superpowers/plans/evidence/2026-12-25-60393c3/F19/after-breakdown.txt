@@ -1,0 +1,24 @@
+2023-12-15 {
+  total: 5426,
+  svg: 263,
+  circles: 164,
+  svgTexts: 12,
+  planfact: 1696,
+  planRows: 241,
+  numbers: 0,
+  numbersRows: 0,
+  top: [
+    [ 'SPAN.an-forecast-interval', 1529 ],
+    [ 'BUTTON.an-forecast-group', 1529 ],
+    [ 'TD.', 1469 ],
+    [ 'TR.', 247 ],
+    [ 'circle.', 164 ],
+    [ 'g.', 82 ],
+    [ 'SPAN.an-forecast-day', 72 ],
+    [ 'LABEL.an-filter-option', 23 ],
+    [ 'INPUT.', 23 ],
+    [ 'TH.', 23 ],
+    [ 'text.', 12 ],
+    [ 'SPAN.', 10 ]
+  ]
+}

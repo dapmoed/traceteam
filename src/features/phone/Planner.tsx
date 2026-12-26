@@ -7,6 +7,9 @@ import {
   barsOf,
   daysOf,
   fullDateLabel,
+  groupByEmployee,
+  headerMonthsRange,
+  isOutsideHeader,
   lanesOf,
   mondayOf,
   monthEndOf,
@@ -85,6 +88,8 @@ export function PhonePlanner({
     () => (view === 'twoMonths' ? rowsOf(ws, bars) : []),
     [bars, view, ws],
   );
+  // The bars of every employee are grouped once for the week (F21).
+  const barsByEmployee = useMemo(() => groupByEmployee(bars), [bars]);
   const calendarBars = useMemo(
     () =>
       view === 'employee' && employeeId
@@ -127,6 +132,26 @@ export function PhonePlanner({
             ? `${ws.employees.find((employee) => employee.id === employeeId)?.fullName ?? ''} · ${monthLabel(day)}`
             : 'Выберите сотрудника и дату'}
         </p>
+        {/* The person is chosen in every mode: the week and the calendar of a
+            person are available with a clean start (F10). */}
+        <label className="phone-employee-picker">
+          <span className="muted">Сотрудник</span>
+          <select
+            data-testid="phone-person-select"
+            value={employeeId ?? ''}
+            disabled={ws.employees.length === 0}
+            onChange={(event) => onEmployeeChange(event.target.value)}
+          >
+            <option value="">
+              {ws.employees.length === 0 ? 'Команда пуста' : 'Не выбран'}
+            </option>
+            {ws.employees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.fullName}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
           className="btn phone-today-button"
@@ -136,6 +161,18 @@ export function PhonePlanner({
         >
           К дню снимка
         </button>
+        {/* The cells of the overview are narrow: the week gives the exact
+            choice of the day without a precise touch (F12). */}
+        {view === 'twoMonths' ? (
+          <button
+            type="button"
+            className="btn phone-exact-day"
+            data-testid="phone-exact-day"
+            onClick={() => onViewChange('week')}
+          >
+            Точный выбор дня
+          </button>
+        ) : null}
       </div>
 
       <div className="phone-period-nav">
@@ -173,13 +210,14 @@ export function PhonePlanner({
         <WeekGrid
           ws={ws}
           days={days}
-          bars={bars}
+          grouped={barsByEmployee}
           day={day}
           onDayChange={onDayChange}
           onOpenTask={onOpenTask}
         />
       ) : (
         <TwoMonthsGrid
+          anchor={anchor}
           days={days}
           rows={rows}
           day={day}
@@ -222,6 +260,7 @@ export function PhonePlanner({
 
 /** The grid of two months: the whole team, the dates are signed on Mondays. */
 function TwoMonthsGrid({
+  anchor,
   days,
   rows,
   day,
@@ -229,6 +268,7 @@ function TwoMonthsGrid({
   onPickDay,
   onEmployeeChange,
 }: {
+  anchor: DateOnly;
   days: DateOnly[];
   rows: Array<{ employeeId: string; name: string; color: string; bars: PhoneBar[] }>;
   day: DateOnly;
@@ -238,6 +278,9 @@ function TwoMonthsGrid({
 }) {
   const weeks = useMemo(() => weeksOf(days), [days]);
   const segments = useMemo(() => monthSegments(weeks), [weeks]);
+  // The days of the neighbouring months are shown, but they are not part of
+  // the months of the header (F12).
+  const bounds = useMemo(() => headerMonthsRange(anchor), [anchor]);
   return (
     <div className="phone-months" data-testid="phone-months">
       <div className="phone-months-head phone-months-months-row">
@@ -255,6 +298,10 @@ function TwoMonthsGrid({
           ))}
         </div>
       </div>
+      <p className="phone-months-hint" data-testid="phone-months-hint">
+        Обзор: {fullDateLabel(days[0])} — {fullDateLabel(days[days.length - 1])}. Соседние месяцы
+        приглушены.
+      </p>
       <div className="phone-months-head phone-months-weekdays-row">
         <span className="phone-months-corner">Команда</span>
         <div className="phone-months-weeks" style={{ ['--phone-days' as string]: days.length }}>
@@ -291,22 +338,34 @@ function TwoMonthsGrid({
             </button>
             <div className="phone-months-track" style={{ height: `${lanes * 16 + 2}px` }}>
               <div className="phone-months-days" style={{ ['--phone-days' as string]: days.length }}>
-                {days.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    className={`phone-day${item === day ? ' is-selected' : ''}`}
-                    data-testid={`phone-day-${row.employeeId}-${item}`}
-                    onClick={() => onPickDay(row.employeeId, item)}
-                    aria-label={item}
-                  />
-                ))}
+                {days.map((item) => {
+                  const outside = isOutsideHeader(item, bounds);
+                  const label = `${row.name}, ${fullDateLabel(item)}${
+                    outside ? ', день соседнего месяца' : ''
+                  }`;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className={`phone-day${item === day ? ' is-selected' : ''}${
+                        outside ? ' is-outside' : ''
+                      }`}
+                      data-testid={`phone-day-${row.employeeId}-${item}`}
+                      onClick={() => onPickDay(row.employeeId, item)}
+                      aria-pressed={item === day}
+                      aria-label={label}
+                      title={label}
+                    />
+                  );
+                })}
               </div>
               {/* The narrow bars of the two months view do not catch the taps:
                   the colour stays on the grid and the full key is in the list
                   under the grid (R19). */}
               {row.bars.map((bar) => {
                 const full = `${bar.jiraKey} · ${bar.title}`;
+                const geometry = barGeometry(bar, days);
+                if (!geometry) return null;
                 return (
                   <span
                     key={`${bar.taskId}-${bar.start}`}
@@ -315,8 +374,8 @@ function TwoMonthsGrid({
                     aria-label={full}
                     title={full}
                     style={{
-                      left: `${positionOf(bar.start, days) * 100}%`,
-                      width: `${widthOf(bar, days) * 100}%`,
+                      left: `${geometry.left * 100}%`,
+                      width: `${geometry.width * 100}%`,
                       top: `${bar.row * 16 + 1}px`,
                       background: row.color,
                     }}
@@ -336,21 +395,20 @@ function TwoMonthsGrid({
 function WeekGrid({
   ws,
   days,
-  bars,
+  grouped,
   day,
   onDayChange,
   onOpenTask,
 }: {
   ws: Workspace;
   days: DateOnly[];
-  bars: PhoneBar[];
+  /** The bars of every employee: the grouping is made once (F21). */
+  grouped: Map<string, PhoneBar[]>;
   day: DateOnly;
   onDayChange: (day: DateOnly) => void;
   onOpenTask: (taskId: string) => void;
 }) {
-  const employees = ws.employees.filter((employee) =>
-    bars.some((bar) => bar.employeeId === employee.id),
-  );
+  const employees = ws.employees.filter((employee) => grouped.has(employee.id));
   return (
     <div className="phone-week" data-testid="phone-week">
       <div className="phone-week-head">
@@ -363,6 +421,8 @@ function WeekGrid({
               className={`phone-week-day${item === day ? ' is-selected' : ''}`}
               data-testid={`phone-week-day-${item}`}
               onClick={() => onDayChange(item)}
+              aria-pressed={item === day}
+              aria-label={fullDateLabel(item)}
             >
               <span>{weekdayOf(item)}</span>
               <span>{Number(item.slice(8))}</span>
@@ -371,7 +431,7 @@ function WeekGrid({
         </div>
       </div>
       {employees.map((employee) => {
-        const employeeBars = bars.filter((bar) => bar.employeeId === employee.id);
+        const employeeBars = grouped.get(employee.id) ?? [];
         const lanes = lanesOf(employeeBars);
         return (
           <div key={employee.id} className="phone-week-row" data-testid={`phone-week-row-${employee.id}`}>
@@ -383,24 +443,28 @@ function WeekGrid({
               </span>
             </div>
             <div className="phone-week-bars" style={{ height: `${lanes * 20 + 2}px` }}>
-              {employeeBars.map((bar) => (
-                <button
-                  key={`${bar.taskId}-${bar.start}`}
-                  type="button"
-                  className="phone-week-bar"
-                  style={{
-                    left: `${positionOf(bar.start, days) * 100}%`,
-                    width: `${widthOf(bar, days) * 100}%`,
-                    top: `${bar.row * 20 + 1}px`,
-                    background: employee.color,
-                  }}
-                  title={`${bar.jiraKey} · ${bar.title}`}
-                  data-testid={`phone-week-bar-${bar.jiraKey}`}
-                  onClick={() => onOpenTask(bar.taskId)}
-                >
-                  {bar.jiraKey}
-                </button>
-              ))}
+              {employeeBars.map((bar) => {
+                const geometry = barGeometry(bar, days);
+                if (!geometry) return null;
+                return (
+                  <button
+                    key={`${bar.taskId}-${bar.start}`}
+                    type="button"
+                    className="phone-week-bar"
+                    style={{
+                      left: `${geometry.left * 100}%`,
+                      width: `${geometry.width * 100}%`,
+                      top: `${bar.row * 20 + 1}px`,
+                      background: employee.color,
+                    }}
+                    title={`${bar.jiraKey} · ${bar.title}`}
+                    data-testid={`phone-week-bar-${bar.jiraKey}`}
+                    onClick={() => onOpenTask(bar.taskId)}
+                  >
+                    {bar.jiraKey}
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
@@ -454,6 +518,10 @@ function EmployeeCalendar({
                     className={`phone-calendar-day${item === day ? ' is-selected' : ''}${count > 0 ? ' has-work' : ''}`}
                     data-testid={`phone-calendar-day-${item}`}
                     onClick={() => onDayChange(item)}
+                    aria-pressed={item === day}
+                    aria-label={`${fullDateLabel(item)}${
+                      count > 0 ? `, задач: ${count}` : ', задач нет'
+                    }`}
                   >
                     {Number(item.slice(8))}
                     {count > 0 ? <span className="phone-calendar-count">{count}</span> : null}
@@ -468,16 +536,30 @@ function EmployeeCalendar({
   );
 }
 
-function positionOf(day: DateOnly, days: DateOnly[]): number {
-  const index = days.indexOf(day);
-  if (index >= 0) return index / Math.max(1, days.length);
-  const first = new Date(`${days[0]}T00:00:00Z`).getTime();
-  const target = new Date(`${day}T00:00:00Z`).getTime();
-  return Math.max(0, Math.min(1, (target - first) / (days.length * 86_400_000)));
-}
-
-function widthOf(bar: PhoneBar, days: DateOnly[]): number {
-  const start = positionOf(bar.start, days);
-  const end = positionOf(bar.end, days);
-  return Math.max(0.02, end - start + 1 / Math.max(1, days.length));
+/**
+ * The place of a bar in the visible interval (F11). The bar is cut by the
+ * visible days: for the days i…j of N the left edge is i/N and the width is
+ * (j − i + 1)/N. A bar outside the interval is not drawn at all.
+ */
+export function barGeometry(
+  bar: Pick<PhoneBar, 'start' | 'end'>,
+  days: DateOnly[],
+): { left: number; width: number } | null {
+  const total = days.length;
+  if (total === 0) return null;
+  let from = -1;
+  for (let index = 0; index < total; index += 1) {
+    if (days[index] >= bar.start) {
+      from = index;
+      break;
+    }
+  }
+  if (from < 0) return null;
+  let to = -1;
+  for (let index = from; index < total; index += 1) {
+    if (days[index] > bar.end) break;
+    to = index;
+  }
+  if (to < 0) return null;
+  return { left: from / total, width: (to - from + 1) / total };
 }
