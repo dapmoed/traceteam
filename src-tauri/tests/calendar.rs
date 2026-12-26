@@ -21,7 +21,7 @@ fn t24_reads_and_validates_the_synthetic_russian_year() {
     assert_eq!(summary.months, 12);
     assert_eq!(summary.days, 365);
     assert!(summary.complete);
-    assert!(!summary.region_confirmed == false || summary.region_confirmed);
+    assert!(summary.region_confirmed);
     assert_eq!(summary.region, "ru");
 }
 

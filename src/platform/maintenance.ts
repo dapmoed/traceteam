@@ -59,7 +59,7 @@ export interface VerifyResultDto {
 export interface MaintenancePort {
   /** Whether the copies are written to the disk of the machine. */
   readonly real: boolean;
-  status(folder: string | null, keep: number, today: string): Promise<Result<MaintenanceStatus>>;
+  status(folder: string | null, keep: number, today: string, days?: string[]): Promise<Result<MaintenanceStatus>>;
   run(
     folder: string | null,
     keep: number,
@@ -97,9 +97,9 @@ function toCopy(entry: BackupEntryDto): BackupCopy {
 export function nativeMaintenancePort(): MaintenancePort {
   return {
     real: true,
-    async status(folder, keep, today) {
+    async status(folder, keep, today, days) {
       try {
-        const dto = await invoke<BackupStatusDto>('backup_status', { folder, keep, today });
+        const dto = await invoke<BackupStatusDto>('backup_status', { folder, keep, today, days });
         return ok({
           folder: dto.folder,
           keep: dto.keep,

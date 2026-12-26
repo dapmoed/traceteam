@@ -104,3 +104,18 @@ describe('F06 the answer of the saving and the draft', () => {
     expect(screen.getByTestId('employee-note-edit-input')).toHaveValue('Правка после ответа');
   });
 });
+
+it('G06 success for A cannot close B with identical fields', async () => {
+  let release!: () => void;
+  render(<EmployeeNotes employeeId={EMPLOYEE} notes={[note('a', 'A'), note('b', 'B')]}
+    dispatch={() => new Promise(resolve => { release = () => resolve(ok({ rev: 2 })); })} />);
+  const click = (id: string) => fireEvent.click(screen.getByTestId('employee-note-edit-' + id));
+  const change = () => fireEvent.change(screen.getByTestId('employee-note-edit-input'), { target: { value: 'same' } });
+  click('a');
+  change();
+  click('save');
+  click('b');
+  change();
+  await act(async () => release());
+  expect(screen.getByTestId('employee-note-edit-input')).toHaveValue('same');
+});

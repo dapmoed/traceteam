@@ -1,0 +1,10 @@
+fixture: 365 copies, 368640 bytes each
+scan n=2 listed=2 time_us=19454 verify_checks=2
+scan n=11 listed=11 time_us=66846 verify_checks=11
+scan n=31 listed=31 time_us=164270 verify_checks=31
+scan n=365 listed=365 time_us=1920824 verify_checks=365
+focus n=365 runs=10 time_us=94231 verify_checks=20
+rotate keep=30 removed=335 invalid=0 deferred=0 time_us=2088026 verify_checks=365
+daily_backup keep=30 lock_hold_us=15608 copy_checks=2 rotate_us=2168565 rotate_checks=366 removed=336
+daily_backup_full keep=30 lock_hold_us=191093 verify_checks=34
+scan repeat_us=[151719, 192068, 177094, 146132, 150309]

@@ -129,3 +129,26 @@ test('E1 grouped forecast and folded numbers stay readable in both themes and wi
   }
   expect(errors).toEqual([]);
 });
+
+test('G17 three-year history starts bounded and all rows remain accessible', async ({page}) => {
+  await page.goto('/?history=3y');
+  await page.getByTestId('nav-analytics').click();
+  await page.getByTestId('analytics-period-from').fill('2023-12-15');
+  const rows = page.locator('[data-testid^="planfact-row-"]');
+  await expect(rows).toHaveCount(50);
+  expect((await domCounts(page)).all).toBeLessThan(2000);
+  const more = page.getByRole('button', {name:/Показать ещё задачи/});
+  for (let i=0; i<4; i++) await more.click();
+  await expect(rows).toHaveCount(241);
+  await page.getByRole('button', {name:'Свернуть до 50 задач'}).click();
+  await expect(rows).toHaveCount(50);
+  await page.getByTestId('timeline-numbers-toggle').click();
+  await expect(page.locator('[data-testid^="timeline-day-"]')).toHaveCount(365);
+  const next = page.getByRole('button', {name:'Следующие дни'});
+  await next.click();
+  await next.click();
+  await expect(next).toBeDisabled();
+  await expect(page.getByTestId('timeline-day-2026-12-13')).toBeVisible();
+  await page.getByRole('button', {name:'Предыдущие дни'}).click();
+  await expect(next).toBeEnabled();
+});

@@ -7,7 +7,7 @@
  * the generation and the revision.
  */
 import type { Result } from '../application/contracts';
-import { err, ok } from '../application/contracts';
+import { err, ok, parseWorkspace } from '../application/contracts';
 
 export const SNAPSHOT_SCHEMA_VERSION = 1;
 
@@ -53,8 +53,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * Checks the working fields of the payload: the types, the dates and the
  * agreement with the header of the snapshot (F05). A snapshot that does not
@@ -62,40 +60,18 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function validatePayloadStructure(
   payload: unknown,
-  _snapshot: Pick<SnapshotV1, 'datasetId' | 'generationId' | 'rev' | 'asOfDay'>,
+  snapshot: Pick<SnapshotV1, 'datasetId' | 'generationId' | 'rev' | 'asOfDay'>,
 ): Result<true> {
-  if (!isRecord(payload)) {
-    return err({ code: 'SNAPSHOT_INVALID', message: 'Снимок не согласован с рабочей моделью: данные', retryable: false });
+  if (isRecord(payload) && payload.asOfDay !== undefined && payload.asOfDay !== snapshot.asOfDay) {
+    return err({ code: 'SNAPSHOT_INVALID', message: 'Не совпадает рабочий день снимка', retryable: false });
   }
-  const mismatch = (what: string) =>
-    err({
-      code: 'SNAPSHOT_INVALID',
-      message: `Снимок не согласован с рабочей моделью: ${what}`,
-      retryable: false,
-    });
-  // The identifiers and the revision of the header are checked against the
-  // trusted source; the payload of the stand carries its own set, so only the
-  // dates and the types are compared here.
-  // The copies of the older versions have no working day in the payload: they
-  // stay readable, the check of the day applies to the new format only.
-  if (payload.asOfDay !== undefined) {
-    const asOfDay = typeof payload.asOfDay === 'string' ? payload.asOfDay : '';
-    if (!DATE_ONLY.test(asOfDay)) {
-      return mismatch('рабочий день');
-    }
-  }
-  const cycles = Array.isArray(payload.cycles) ? payload.cycles : [];
-  for (const cycle of cycles) {
-    if (!isRecord(cycle)) continue;
-    const periods = Array.isArray(cycle.periods) ? cycle.periods : [];
-    for (const period of periods) {
-      if (!isRecord(period)) continue;
-      const start = typeof period.start === 'string' ? period.start : '';
-      const end = typeof period.end === 'string' ? period.end : '';
-      if (!DATE_ONLY.test(start) || !DATE_ONLY.test(end) || start > end) {
-        return mismatch('период работы');
-      }
-    }
+  const parsed = parseWorkspace(isRecord(payload) ? { asOfDay: snapshot.asOfDay, ...payload } : payload);
+  if (!parsed.ok) return err({ ...parsed.error, code: 'SNAPSHOT_INVALID' });
+  const ws = parsed.value;
+  if (ws.asOfDay !== snapshot.asOfDay || ws.datasetId !== snapshot.datasetId ||
+      ws.generationId !== snapshot.generationId || ws.rev !== snapshot.rev ||
+      ws.cycles.some(cycle => cycle.periods.some(period => period.start > period.end))) {
+    return err({ code: 'SNAPSHOT_INVALID', message: 'Снимок не согласован с заголовком или периодами работы', retryable: false });
   }
   return ok(true);
 }
@@ -173,7 +149,7 @@ export function validateSnapshot(
     rev,
     createdAt: typeof input.createdAt === 'string' ? input.createdAt : '',
     asOfDay: typeof input.asOfDay === 'string' ? input.asOfDay : '',
-    payload: input.payload,
+    payload: isRecord(input.payload) ? { asOfDay: input.asOfDay, ...input.payload } : input.payload,
   };
   // The working fields are checked before the copy is switched (F05).
   const structure = validatePayloadStructure(snapshot.payload, snapshot);

@@ -1,4 +1,5 @@
 /** Plan-fact of the selected tasks: initial plan, current plan and known facts (T31, D2). */
+import { useState } from 'react';
 import type { AnalyticsView } from '../../application/analytics';
 import type { DateOnly } from '../../domain/model';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
@@ -21,6 +22,7 @@ export interface PlanFactProps {
 }
 
 export function PlanFact({ view }: PlanFactProps) {
+  const [limit, setLimit] = useState(50);
   const rows = view.report.planFact;
   return (
     <div className="an-planfact" data-testid="analytics-planfact">
@@ -43,7 +45,7 @@ export function PlanFact({ view }: PlanFactProps) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
+              {rows.slice(0, limit).map((row) => {
                 const id = row.key ?? row.taskId;
                 return (
                   <tr key={row.taskId} data-testid={`planfact-row-${id}`}>
@@ -69,6 +71,11 @@ export function PlanFact({ view }: PlanFactProps) {
               })}
             </tbody>
           </table>
+          {rows.length > 50 ? (
+            <button type="button" className="btn" onClick={() => setLimit(limit < rows.length ? limit + 50 : 50)}>
+              {limit < rows.length ? `Показать ещё задачи (осталось ${rows.length - limit})` : 'Свернуть до 50 задач'}
+            </button>
+          ) : null}
         </div>
       )}
     </div>

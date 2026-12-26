@@ -424,6 +424,68 @@ describe('R06 source of the restore is bound to folder and content version', () 
     expect(screen.queryByTestId('backup-notice')).not.toBeInTheDocument();
   });
 
+  it('G04 rechecking the same path revokes consent before the new result', async () => {
+    const { port, calls, bumpVersion } = folderPort();
+    render(<Backup prefs={defaultPreferences()} onChanged={() => {}} today={TODAY} port={port} />);
+    const name = dailyCopyName(TODAY);
+    fireEvent.click(await screen.findByTestId(`backup-restore-${name}`));
+    await screen.findByTestId(`backup-verified-${name}`);
+    fireEvent.click(screen.getByTestId('backup-confirm-check'));
+    bumpVersion();
+    fireEvent.click(screen.getByTestId(`backup-verify-${name}`));
+    expect(screen.getByTestId('backup-confirm-check')).toBeDisabled();
+    await screen.findByTestId(`backup-verified-${name}`);
+    expect(screen.getByTestId('backup-confirm-check')).not.toBeChecked();
+    expect(screen.getByTestId('backup-restore-confirm')).toBeDisabled();
+    expect(calls.restore).toHaveLength(0);
+  });
+
+  it.each(['backup-create', 'backup-create-update'])('G07 rejects a stale %s result', async (action) => {
+    const { port } = folderPort();
+    const base = defaultPreferences();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const run = port.run;
+    port.run = async (...args) => {
+      const result = await run(...args);
+      await pending;
+      return result;
+    };
+    const ui = (folder: string) => (
+      <Backup prefs={{ ...base, backup: { ...base.backup, folder } }} onChanged={() => {}} today={TODAY} port={port} />
+    );
+    const { rerender } = render(ui('/A'));
+    const name = dailyCopyName(TODAY);
+    await screen.findByTestId(`backup-restore-${name}`);
+    fireEvent.click(screen.getByTestId(action));
+    expect(screen.getByTestId('backup-choose-folder')).toBeDisabled();
+    rerender(ui('/B'));
+    await screen.findByTestId(`backup-restore-${name}`);
+    release();
+    await waitFor(() => expect(screen.getByTestId(action)).toBeEnabled());
+    fireEvent.click(screen.getByTestId(`backup-restore-${name}`));
+    await screen.findByTestId(`backup-verified-${name}`);
+    expect(screen.getByTestId('backup-confirm-path')).toHaveTextContent('/B/');
+  });
+
+  it('G10 an unreadable folder never reports success', async () => {
+    const { port } = folderPort();
+    port.status = async () => err({code:'FAILED', message:'Нет доступа'});
+    render(<Backup prefs={defaultPreferences()} onChanged={() => {}} today={TODAY} port={port} />);
+    await screen.findByTestId('backup-error');
+    expect(screen.queryByTestId('backup-uptodate')).toBeNull();
+  });
+
+  it('G11 verification failure shows a retry and blocks consent', async () => {
+    const { port } = folderPort();
+    port.verify = async () => err({code:'FAILED', message:'Нет доступа'});
+    render(<Backup prefs={defaultPreferences()} onChanged={() => {}} today={TODAY} port={port} />);
+    fireEvent.click(await screen.findByTestId(`backup-restore-${dailyCopyName(TODAY)}`));
+    await screen.findByText('Проверить снова');
+    expect(screen.getByTestId('backup-confirm-state')).not.toHaveTextContent('проверяется');
+    expect(screen.getByTestId('backup-confirm-check')).toBeDisabled();
+  });
+
   it('R06 a file replaced after the check requires a new confirmation', async () => {
     const { port, calls, bumpVersion } = folderPort();
     const base = defaultPreferences();

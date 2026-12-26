@@ -45,6 +45,9 @@ test('T05 drag second part Wed→Thu shifts first Mon→Tue, Escape cancels, res
 
   // Escape cancels a drag and returns both parts
   const secondNow = bar(page, key, '2026-12-10');
+  // Repacking can move the two parts several rows below the grid viewport.
+  // Center the gesture target before measuring its pointer coordinates.
+  await secondNow.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
   const b3 = await secondNow.boundingBox();
   const friDay = await dayCenter(page, '2026-12-11');
   if (!b3) throw new Error('no bar box');
@@ -59,6 +62,7 @@ test('T05 drag second part Wed→Thu shifts first Mon→Tue, Escape cancels, res
 
   // Resize right edge of first period to Wed 9 Dec; neighbor stays on Thu 10 Dec
   const firstNow = bar(page, key, '2026-12-08');
+  await firstNow.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
   const bFirst = await firstNow.boundingBox();
   const wedDay = await dayCenter(page, '2026-12-09');
   if (!bFirst) throw new Error('no first bar');

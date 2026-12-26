@@ -33,6 +33,10 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn snapshot(rev: i64, generation: &str) -> SnapshotV1 {
+    let mut workspace: SnapshotV1 = serde_json::from_str(include_str!("../../tests/fixtures/contracts/snapshot-v1.json")).unwrap();
+    workspace.payload["datasetId"] = "dataset-1".into();
+    workspace.payload["generationId"] = generation.into();
+    workspace.payload["rev"] = rev.into();
     SnapshotV1 {
         schema_version: 1,
         server_id: "srv-1".to_string(),
@@ -41,11 +45,7 @@ fn snapshot(rev: i64, generation: &str) -> SnapshotV1 {
         rev,
         created_at: "2026-12-09T10:00:00Z".to_string(),
         as_of_day: "2026-12-09".to_string(),
-        payload: serde_json::json!({
-            "schemaVersion": 1,
-            "asOfDay": "2026-12-09",
-            "tasks": [{ "id": "t-1", "title": "Задача" }],
-        }),
+        payload: workspace.payload,
     }
 }
 
@@ -1081,4 +1081,21 @@ fn r22_phone_opens_only_the_validated_jira_link_of_the_stored_copy() {
     assert!(opened.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn g05_wrong_payload_preserves_active_version() {
+    use traceteam_lib::sync::phone_client::{publish_snapshot_version, read_copy_file, PhoneSyncMeta};
+    let dir = temp_dir("g05");
+    let path = dir.join("phone.json");
+    let publish = |s: &SnapshotV1| publish_snapshot_version(&path, s, &serde_json::to_string(s).unwrap(), PhoneSyncMeta::default());
+    publish(&snapshot(1, "g")).unwrap();
+    for (field, value) in [("cycles", serde_json::json!({})), ("tasks", serde_json::json!([null])),
+                           ("asOfDay", "2026-12-08".into()), ("rev", 1.into())] {
+        let mut bad = snapshot(2, "g");
+        bad.payload[field] = value;
+        assert!(publish(&bad).is_err());
+        assert_eq!(read_copy_file(&path).unwrap().rev, 1);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

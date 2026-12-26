@@ -476,43 +476,45 @@ pub fn validate_payload_structure(
             format!("Снимок не согласован с рабочей моделью: {what}"),
         )
     };
-    if let Some(dataset_id) = payload.get("datasetId").and_then(Value::as_str) {
-        if dataset_id != header.dataset_id {
-            return Err(mismatch("набор данных"));
+    // Deserialize from a borrowed Value before changing the active pointer.
+    let ws = WorkspaceDto::deserialize(payload).map_err(|e| mismatch(&e.to_string()))?;
+    if ws.dataset_id != header.dataset_id || ws.generation_id != header.generation_id
+        || ws.rev != header.rev || ws.rev < 0 || ws.schema_version != 1
+        || ws.as_of_day != header.as_of_day || !crate::util::is_date_only(&ws.as_of_day)
+    {
+        return Err(mismatch("заголовок"));
+    }
+    if ws.calendar.weekly_minutes.len() != 7 || ws.settings.standard_workday_minutes <= 0
+        || ws.employees.iter().any(|e| e.full_name.is_empty())
+    {
+        return Err(mismatch("настройки или сотрудники"));
+    }
+    if ws.tasks.iter().any(|t| t.id.is_empty() || t.title.is_empty() || !matches!(t.kind.as_str(), "atomic" | "composite"))
+        || ws.atomics.iter().any(|t| !matches!(t.status.as_str(), "open" | "active" | "paused" | "closed"))
+        || ws.notes.iter().any(|n| !matches!(n.scope.as_str(), "task" | "meeting" | "employee_private"))
+        || ws.calendar.weekly_minutes.iter().any(|minutes| *minutes < 0)
+    {
+        return Err(mismatch("данные рабочего пространства"));
+    }
+    for cycle in ws.cycles {
+        if cycle.sequence <= 0 || !crate::util::is_date_only(&cycle.opened_on)
+            || cycle.closed_on.as_deref().is_some_and(|day| !crate::util::is_date_only(day))
+        {
+            return Err(mismatch("цикл работы"));
         }
-    }
-    if let Some(generation_id) = payload.get("generationId").and_then(Value::as_str) {
-        if generation_id != header.generation_id {
-            return Err(mismatch("поколение"));
-        }
-    }
-    if let Some(rev) = payload.get("rev").and_then(Value::as_i64) {
-        if rev != header.rev {
-            return Err(mismatch("ревизия"));
-        }
-    }
-    let as_of_day = payload.get("asOfDay").and_then(Value::as_str).unwrap_or("");
-    if !crate::util::is_date_only(as_of_day) {
-        return Err(mismatch("рабочий день"));
-    }
-    if as_of_day != header.as_of_day {
-        return Err(mismatch("рабочий день"));
-    }
-    if let Some(cycles) = payload.get("cycles").and_then(Value::as_array) {
-        for cycle in cycles {
-            let Some(periods) = cycle.get("periods").and_then(Value::as_array) else {
-                continue;
-            };
-            for period in periods {
-                let start = period.get("start").and_then(Value::as_str).unwrap_or("");
-                let end = period.get("end").and_then(Value::as_str).unwrap_or("");
-                if !crate::util::is_date_only(start) || !crate::util::is_date_only(end) {
-                    return Err(mismatch("период работы"));
-                }
-                if start > end {
-                    return Err(mismatch("период работы"));
-                }
+        for period in cycle.periods {
+            if period.id.is_empty() || period.work_days <= 0 || period.gap_before < 0
+                || !crate::util::is_date_only(&period.start) || !crate::util::is_date_only(&period.end)
+                || period.start > period.end
+            {
+                return Err(mismatch("период работы"));
             }
+        }
+    }
+    for key in ["events", "meetings", "agendaItems", "deadlineChanges", "trashGroups",
+                "frozenDays", "calendarImports", "scheduleConflicts"] {
+        if !payload[key].as_array().is_some_and(|rows| rows.iter().all(Value::is_object)) {
+            return Err(mismatch(key));
         }
     }
     Ok(())

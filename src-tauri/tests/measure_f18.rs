@@ -90,6 +90,18 @@ fn measure() {
         );
     }
 
+    // G15. Повторный фокус окна при наличии двух последних копий.
+    let days = [day(363), day(364)];
+    let before = verify_count();
+    let start = Instant::now();
+    for _ in 0..10 {
+        let entries = traceteam_lib::db::backup::scheduled_entries(&copies_dir, &days, &dataset_id);
+        assert_eq!(entries.len(), 2);
+    }
+    let checks = verify_count() - before;
+    println!("focus n=365 runs=10 time_us={} verify_checks={checks}", start.elapsed().as_micros());
+    assert_eq!(checks, 20);
+
     // 2. Ротация с лимитом 30 на 365 копиях: сколько раз проверяется архив.
     let rotation_dir = dir.join("rotation");
     fs::create_dir_all(&rotation_dir).unwrap();

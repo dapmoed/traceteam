@@ -1,5 +1,5 @@
 /** Nearest free windows and the comparison of the periods (T31). */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Workspace } from '../../domain/model';
 import type { ReportAvailability } from '../../domain/statistics';
 import { formatDisplayDate as formatRu } from '../../platform/displayDate';
@@ -58,22 +58,25 @@ export function Forecast({ ws, view }: ForecastProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const nameOf = (employeeId: string) =>
     ws.employees.find((e) => e.id === employeeId)?.fullName ?? employeeId;
-  const windows = new Map<string, ReportAvailability[]>();
-  for (const item of view.report.availability) {
-    const list = windows.get(item.employeeId) ?? [];
-    list.push(item);
-    windows.set(item.employeeId, list);
-  }
-  const rows = [...windows.entries()]
-    .map(([employeeId, items]) => {
-      const groups = groupWindows(items);
-      return {
-        employeeId,
-        groups,
-        freeMin: groups.reduce((sum, group) => sum + group.freeMin, 0),
-      };
-    })
-    .sort((a, b) => b.freeMin - a.freeMin);
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const rows = useMemo(() => {
+    const windows = new Map<string, ReportAvailability[]>();
+    for (const item of view.report.availability) {
+      const list = windows.get(item.employeeId) ?? [];
+      list.push(item);
+      windows.set(item.employeeId, list);
+    }
+    return [...windows.entries()]
+      .map(([employeeId, items]) => {
+        const groups = groupWindows(items);
+        return {
+          employeeId,
+          groups,
+          freeMin: groups.reduce((sum, group) => sum + group.freeMin, 0),
+        };
+      })
+      .sort((a, b) => b.freeMin - a.freeMin);
+  }, [view.report.availability]);
   const comparison = view.comparison;
 
   const toggle = (key: string) => {
@@ -98,7 +101,7 @@ export function Forecast({ ws, view }: ForecastProps) {
             >
               <span className="an-forecast-name">{nameOf(row.employeeId)}</span>
               <span className="an-forecast-days">
-                {row.groups.map((group) => {
+                {row.groups.slice(0, limits[row.employeeId] ?? 8).map((group) => {
                   const key = `${row.employeeId}|${group.day}`;
                   if (group.items.length === 1) {
                     const item = group.items[0];
@@ -162,6 +165,16 @@ export function Forecast({ ws, view }: ForecastProps) {
                     </span>
                   );
                 })}
+                {row.groups.length > 8 ? (
+                  <button type="button" className="btn" aria-label={`Интервалы · ${nameOf(row.employeeId)}`}
+                    onClick={() => setLimits(previous => {
+                      const count = previous[row.employeeId] ?? 8;
+                      return { ...previous, [row.employeeId]: count >= row.groups.length ? 8 : count + 24 };
+                    })}>
+                    {(limits[row.employeeId] ?? 8) >= row.groups.length ? 'Свернуть' :
+                      `Ещё интервалы (${row.groups.length - (limits[row.employeeId] ?? 8)})`}
+                  </button>
+                ) : null}
               </span>
             </li>
           ))}

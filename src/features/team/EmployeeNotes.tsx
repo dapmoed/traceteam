@@ -80,6 +80,12 @@ export function EmployeeNotes({
   const [searches, setSearches] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [gate] = useState(() => new OperationGate());
+  // Every edit replaces its immutable draft, even when the text returns to A.
+  const inputVersions = useRef(new Map<string, number>());
+  const bump = useCallback(() => {
+    const versions = inputVersions.current;
+    versions.set(employeeId, (versions.get(employeeId) ?? 0) + 1);
+  }, [employeeId]);
   const containerRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -103,12 +109,13 @@ export function EmployeeNotes({
 
   const updateDraft = useCallback(
     (patch: Partial<NoteDraft>) => {
+      bump();
       setDrafts((prev) => ({
         ...prev,
         [employeeId]: { ...(prev[employeeId] ?? EMPTY_DRAFT), ...patch },
       }));
     },
-    [employeeId],
+    [bump, employeeId],
   );
 
   const setErrorFor = useCallback(
@@ -141,19 +148,20 @@ export function EmployeeNotes({
     const operationId = gate.begin(JSON.stringify(command));
     // The version of the input is captured at the sending: the answer of the
     // operation clears only the text that was sent (F06).
-    const sent = { body: draft.body, date: draft.date, time: draft.time };
+    const version = inputVersions.current.get(employeeId);
+    const sent = draft;
     void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
         gate.failed(operationId, res.error.code);
-        setErrorFor(res.error.message);
+        if (version === inputVersions.current.get(employeeId)) setErrorFor(res.error.message);
         return;
       }
       gate.done(operationId);
-      setErrorFor(null);
+      if (version === inputVersions.current.get(employeeId)) setErrorFor(null);
       setDrafts((prev) => {
         const current = prev[employeeId];
         if (!current) return prev;
-        if (current.body !== sent.body || current.date !== sent.date || current.time !== sent.time) {
+        if (current !== sent) {
           // A newer input is in the field: it is kept (F06).
           return prev;
         }
@@ -164,6 +172,7 @@ export function EmployeeNotes({
 
   const startEdit = useCallback(
     (note: Note) => {
+      bump();
       const fields = localFieldsOf(note.updatedAt);
       setEdits((prev) => ({
         ...prev,
@@ -171,27 +180,29 @@ export function EmployeeNotes({
       }));
       setErrorFor(null);
     },
-    [employeeId, setErrorFor],
+    [bump, employeeId, setErrorFor],
   );
 
   const updateEdit = useCallback(
     (patch: Partial<EditDraft>) => {
+      bump();
       setEdits((prev) => {
         const current = prev[employeeId];
         if (!current) return prev;
         return { ...prev, [employeeId]: { ...current, ...patch } };
       });
     },
-    [employeeId],
+    [bump, employeeId],
   );
 
   const cancelEdit = useCallback(() => {
+    bump();
     setEdits((prev) => {
       const next = { ...prev };
       delete next[employeeId];
       return next;
     });
-  }, [employeeId]);
+  }, [bump, employeeId]);
 
   const saveEdit = useCallback(() => {
     if (!dispatch || disabled || !edit) return;
@@ -217,19 +228,20 @@ export function EmployeeNotes({
     const operationId = gate.begin(JSON.stringify(command));
     // The version of the edited text is captured at the sending: the editor
     // closes only over the text that was sent (F06).
-    const sent = { body: edit.body, date: edit.date, time: edit.time };
+    const version = inputVersions.current.get(employeeId);
+    const sent = edit;
     void dispatch(command, { context: { operationId } }).then((res) => {
       if (!res.ok) {
         gate.failed(operationId, res.error.code);
-        setErrorFor(res.error.message);
+        if (version === inputVersions.current.get(employeeId)) setErrorFor(res.error.message);
         return;
       }
       gate.done(operationId);
-      setErrorFor(null);
+      if (version === inputVersions.current.get(employeeId)) setErrorFor(null);
       setEdits((prev) => {
         const current = prev[employeeId];
         if (!current) return prev;
-        if (current.body !== sent.body || current.date !== sent.date || current.time !== sent.time) {
+        if (current !== sent) {
           // A newer text is in the editor: it stays and can be sent again.
           return prev;
         }

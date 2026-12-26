@@ -1,0 +1,88 @@
+// Diagnostic tests for 81520df. Use only in a temporary test directory.
+#![allow(unused_imports)]
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use traceteam_lib::commands::maintenance::{default_backup_dir, resolve_backup_folder};
+use traceteam_lib::db::configure;
+use traceteam_lib::db::backup::{
+    classify, is_plain_sqlite_file, list_backups, list_backups_for_dataset, missed_backup_pending,
+    rotate_daily_copies, run_daily_backup, run_manual_backup, verify_database_file, BackupKind,
+    BackupValidity,
+};
+use traceteam_lib::db::migrate::{migrate_connection, MigrateOptions};
+use traceteam_lib::db::restore::{
+    read_identity, restore_database, restore_database_checked, restore_database_with_day,
+    verify_restore_source,
+};
+use traceteam_lib::db::migrate::{apply_single_migration_for_tests, latest_version};
+
+const ROLE_ID: &str = "11111111-1111-4111-8111-000000000003";
+
+/// A fresh database with the schema and one employee.
+fn make_database(path: &Path) -> Connection {
+    let mut conn = Connection::open(path).unwrap();
+    let options = MigrateOptions::new("2026-12-07");
+    migrate_connection(&mut conn, Some(path), &options).unwrap();
+    conn.execute(
+        "INSERT INTO employees(id, role_id, full_name, color, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+        rusqlite::params!["emp-1", ROLE_ID, "Сидоров Алексей", "#66C58B"],
+    )
+    .unwrap();
+    conn
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("traceteam-backup-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+#[test]
+fn review_rotation(){
+ use traceteam_lib::db::backup::*;
+ let d=temp_dir("review815");
+ let c=make_database(&d.join("live.db"));
+ let id=read_identity(&c).unwrap().dataset_id;
+ let a=run_daily_backup_copy(&c,&d,"2026-12-01").unwrap();
+ let b=run_daily_backup_copy(&c,&d,"2026-12-02").unwrap();
+ assert!(verify_restore_source(&a.path).is_ok());
+ Connection::open(&b.path).unwrap().execute_batch("ALTER TABLE employees RENAME COLUMN full_name TO old_name").unwrap();
+ println!("probe={:?}, verify={:?}",probe_copy(&b.path),verify_restore_source(&b.path));
+ let r=rotate_daily_copies(&d,1,&id).unwrap();
+ println!("{r:?}, good exists={}, bad exists={}",a.path.exists(),b.path.exists());
+ let dest=d.join("live.pre-migration-v1.bak.db");
+ std::fs::write(&dest,b"personal").unwrap();
+ backup_before_migration(&d.join("live.db"),1,Some(&d)).unwrap();
+ println!("personal preserved={}",std::fs::read(dest).unwrap()==b"personal");
+ drop(c);std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
+fn review_phone(){
+ use traceteam_lib::sync::{phone_client::*,snapshot::SnapshotV1};
+ let d=temp_dir("reviewphone815");
+ let p=d.join("phone.json");
+ let mut s=SnapshotV1{schema_version:1,server_id:"server".into(),dataset_id:"a".into(),generation_id:"b".into(),rev:1,created_at:"2026-12-09T10:00:00Z".into(),as_of_day:"2026-12-09".into(),payload:serde_json::json!({"asOfDay":"2026-12-09","tasks":[],"employees":[],"cycles":[]})};
+ for rev in [1,2]{
+ s.rev=rev;
+ if rev==2{s.payload["cycles"]=serde_json::json!({});}
+ publish_snapshot_version(&p,&s,&serde_json::to_string(&s).unwrap(),PhoneSyncMeta::default()).unwrap();
+ println!("active rev {} cycles={}",read_copy_file(&p).unwrap().rev,read_copy_file(&p).unwrap().payload["cycles"]);
+ }
+ std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
+fn review_restore_names(){
+ let d=temp_dir("restore815");
+ let live=d.join("live.db");
+ let c=make_database(&live);
+ let id=read_identity(&c).unwrap();
+ let copy=run_manual_backup(&c,&d,"test").unwrap();
+ drop(c);
+ let names=[".live.restore",".live.old",".live.restore-state.json.tmp"];
+ for n in names{std::fs::write(d.join(n),b"personal").unwrap();}
+ restore_database(&live,&copy.path,&d,&id).unwrap();
+ for n in names{println!("{} exists={}",n,d.join(n).exists());}
+ std::fs::remove_dir_all(d).unwrap();
+}

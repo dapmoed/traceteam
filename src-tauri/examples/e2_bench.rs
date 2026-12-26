@@ -251,7 +251,8 @@ fn verify_cycles(conn: &rusqlite::Connection) -> Result<(usize, usize, bool), St
     let mut stmt = conn
         .prepare("SELECT id, task_id, sequence, employee_id, estimate_min, requested_days, opened_on, closed_on, frozen_allocation_json FROM cycles ORDER BY task_id, sequence")
         .map_err(|e| format!("line {}: {e}", line!()))?;
-    let rows: Vec<(String, String, i64, Option<String>, Option<i64>, Option<i64>, String, Option<String>, Option<String>)> = stmt
+    type CycleRow = (String, String, i64, Option<String>, Option<i64>, Option<i64>, String, Option<String>, Option<String>);
+    let rows: Vec<CycleRow> = stmt
         .query_map([], |r| {
             Ok((
                 r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?,

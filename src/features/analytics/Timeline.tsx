@@ -204,27 +204,48 @@ export function Timeline({ view, periodText }: TimelineProps) {
         </div>
       ) : null}
       {!collapsibleNumbers || showNumbers ? (
-        <table className="an-table an-table-numbers" data-testid="timeline-numbers">
-          <thead>
-            <tr>
-              <th>День</th>
-              <th>Создано</th>
-              <th>Закрыто</th>
-              <th>Возвращено</th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.map((point) => (
-              <tr key={point.day} data-testid={`timeline-day-${point.day}`}>
-                <td>{formatRu(point.day)}</td>
-                <td>{point.created}</td>
-                <td>{point.closed}</td>
-                <td>{point.reopened}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DayNumbers key={`${points[0]?.day}-${points.length}`} points={points} />
       ) : null}
     </div>
+  );
+}
+
+// Keep a whole year readable while bounding the DOM for multi-year reports.
+function DayNumbers({ points }: { points: ReportTimelinePoint[] }) {
+  const [start, setStart] = useState(0);
+  const pageSize = 365;
+  const end = Math.min(points.length, start + pageSize);
+  return (
+    <>
+      {points.length > pageSize && (
+        <div className="an-numbers-toggle">
+          <button type="button" className="btn" disabled={!start}
+            onClick={() => setStart(start - pageSize)}>Предыдущие дни</button>
+          <span aria-live="polite">{start + 1}–{end} из {points.length}</span>
+          <button type="button" className="btn" disabled={end === points.length}
+            onClick={() => setStart(end)}>Следующие дни</button>
+        </div>
+      )}
+      <table className="an-table an-table-numbers" data-testid="timeline-numbers">
+        <thead>
+          <tr>
+            <th>День</th>
+            <th>Создано</th>
+            <th>Закрыто</th>
+            <th>Возвращено</th>
+          </tr>
+        </thead>
+        <tbody>
+          {points.slice(start, end).map((point) => (
+            <tr key={point.day} data-testid={`timeline-day-${point.day}`}>
+              <td>{formatRu(point.day)}</td>
+              <td>{point.created}</td>
+              <td>{point.closed}</td>
+              <td>{point.reopened}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }

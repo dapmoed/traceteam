@@ -1,0 +1,14 @@
+running 3 tests
+active rev 1 cycles=[]
+active rev 2 cycles={}
+test review_phone ... ok
+probe=CopyProbe { dataset_id: Some("2ea90f83-ff4d-4e28-a1d7-59bc11efc15a"), validity: Valid, reason: None }, verify=Err(BackupError("Копия не читается как рабочее пространство: Не удалось прочитать данные: no such column: full_name in SELECT id, role_id, full_name, color, archived_at FROM employees ORDER BY rowid at offset 20"))
+RotationReport { removed: 1, invalid: [], deferred: [] }, good exists=false, bad exists=true
+personal preserved=false
+test review_rotation ... ok
+.live.restore exists=false
+.live.old exists=false
+.live.restore-state.json.tmp exists=false
+test review_restore_names ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s

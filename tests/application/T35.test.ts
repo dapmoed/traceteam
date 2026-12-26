@@ -206,3 +206,12 @@ describe('F05 the working fields of the snapshot', () => {
     expect(result.ok).toBe(true);
   });
 });
+
+it('G05 refuses incompatible collections and header fields before publication', () => {
+  const snapshot = readFixture();
+  for (const patch of [{ cycles: {} }, { tasks: [null] }, { asOfDay: '2026-12-08' }, { rev: 2 },
+    { cycles: [{ periods: {} }] }, { employees: null }]) {
+    const payload = { ...(snapshot.payload as object), ...patch };
+    expect(validateSnapshot({ ...snapshot, payload }, trustedOf(snapshot)).ok).toBe(false);
+  }
+});

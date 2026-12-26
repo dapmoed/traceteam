@@ -296,3 +296,22 @@ test.describe('R10 review the daily across local midnight in Asia/Yekaterinburg'
     await expect(page.getByTestId('daily-analyst-stage')).toContainText('Дата встречи: 10.12.2026');
   });
 });
+
+test('G08 G14 finished daily keeps the saved result after navigation', async ({page}) => {
+  await page.setViewportSize({width:1024,height:640});
+  await page.goto('/');
+  const t = (id: string) => page.getByTestId(id);
+  await t('nav-daily').click();
+  await t('daily-discuss-TT-125').click();
+  await t('daily-notes').fill('Review815');
+  await t('daily-notes').blur();
+  await t('daily-finish').click();
+  await expect(t('meeting-snapshot')).toBeVisible();
+  const before = await t('daily-progress').innerText();
+  await t('nav-team').click();
+  await t('nav-daily').click();
+  await expect(t('daily-progress')).toHaveText(before);
+  await expect(t('daily-notes')).toHaveValue('Review815');
+  await expect(t('daily-discuss-TT-125')).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByText('Встреча завершена', {exact:true})).toHaveCount(1);
+});

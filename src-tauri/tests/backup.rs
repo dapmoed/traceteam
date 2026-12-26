@@ -1276,7 +1276,7 @@ fn f01_the_stopped_publication_keeps_the_previous_copy_whole() {
     std::fs::create_dir_all(&copies).unwrap();
     let live = make_database(&db_path);
     let dataset = dataset_of(&live);
-    let first = run_daily_backup(&live, &copies, 30, "2026-12-20").unwrap();
+    let first = run_daily_backup(&live, &copies, 30, "2026-12-25").unwrap();
     let before = bytes_of(&first.path);
     let marker = copies.join(".traceteam-2026-12-25.db.old");
     std::fs::write(&marker, b"sentinel-old").unwrap();
@@ -1291,7 +1291,7 @@ fn f01_the_stopped_publication_keeps_the_previous_copy_whole() {
         .env("TRACETEAM_F01_CHILD", "1")
         .env("F01_DB", &db_path)
         .env("F01_COPIES", &copies)
-        .env("TRACETEAM_TEST_CRASH_PHASE", "backup_before_publish")
+        .env("TRACETEAM_TEST_CRASH_PHASE", "backup_at_rename")
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(77), "the child process stops before the publication");
@@ -1543,4 +1543,54 @@ fn f18_the_rotation_checks_every_copy_once() {
 
     drop(conn);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn g01_rotation_requires_full_workspace_and_g15_focus_is_bounded() {
+    use traceteam_lib::db::backup::{run_daily_backup_copy, scheduled_entries, verify_count};
+    let dir = temp_dir("g01");
+    let live = make_database(&dir.join("live.db"));
+    let dataset = dataset_of(&live);
+    let good = run_daily_backup_copy(&live, &dir, "2026-12-01").unwrap();
+    let bad = run_daily_backup_copy(&live, &dir, "2026-12-02").unwrap();
+    Connection::open(&bad.path).unwrap()
+        .execute_batch("ALTER TABLE employees RENAME COLUMN full_name TO old_name").unwrap();
+    let report = rotate_daily_copies(&dir, 1, &dataset).unwrap();
+    assert_eq!(report.removed, 0);
+    assert_eq!(report.invalid, [bad.name]);
+    verify_restore_source(&good.path).unwrap();
+    assert!(verify_restore_source(&bad.path).is_err());
+    let before = verify_count();
+    for _ in 0..10 {
+        let entries = scheduled_entries(&dir, &["2026-12-02".into(), "2026-12-03".into()], &dataset);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].validity, BackupValidity::Invalid);
+    }
+    assert_eq!(verify_count() - before, 10);
+    drop(live);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn g02_g03_existing_migration_restore_and_journal_files_survive() {
+    use traceteam_lib::db::backup::backup_before_migration;
+    let dir = temp_dir("g02");
+    let path = dir.join("live.db");
+    let live = make_database(&path);
+    let identity = read_identity(&live).unwrap();
+    drop(live);
+    let markers = ["live.pre-migration-v1.bak.db", ".live.restore", ".live.old", ".live.restore-state.json.tmp"];
+    for name in markers { std::fs::write(dir.join(name), b"personal").unwrap(); }
+    let a = backup_before_migration(&path, 1, Some(&dir)).unwrap();
+    let b = backup_before_migration(&path, 1, Some(&dir)).unwrap();
+    assert_ne!(a, b);
+    verify_restore_source(&a).unwrap();
+    let journal = dir.join(".live.restore-state.json");
+    std::fs::write(&journal, b"existing").unwrap();
+    assert!(restore_database(&path, &b, &dir, &identity).is_err());
+    assert_eq!(bytes_of(&journal), b"existing");
+    std::fs::remove_file(journal).unwrap();
+    restore_database(&path, &b, &dir, &identity).unwrap();
+    for name in markers { assert_eq!(bytes_of(&dir.join(name)), b"personal"); }
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -130,7 +130,7 @@ export function PhonePlanner({
         <p className="phone-selected" data-testid="phone-selected">
           {employeeId
             ? `${ws.employees.find((employee) => employee.id === employeeId)?.fullName ?? ''} · ${monthLabel(day)}`
-            : 'Выберите сотрудника и дату'}
+            : `Выберите сотрудника · ${monthLabel(day)}`}
         </p>
         {/* The person is chosen in every mode: the week and the calendar of a
             person are available with a clean start (F10). */}
@@ -211,6 +211,8 @@ export function PhonePlanner({
           ws={ws}
           days={days}
           grouped={barsByEmployee}
+          employeeId={employeeId}
+          onEmployeeChange={onEmployeeChange}
           day={day}
           onDayChange={onDayChange}
           onOpenTask={onOpenTask}
@@ -231,7 +233,7 @@ export function PhonePlanner({
         <h3>Задачи на {monthLabel(day)}</h3>
         {!employeeId ? (
           <p className="muted" data-testid="phone-day-tasks-invite">
-            Выберите сотрудника и день, чтобы увидеть задачи
+            Выберите сотрудника, чтобы увидеть задачи на этот день
           </p>
         ) : selected.length === 0 ? (
           <p className="muted" data-testid="phone-day-tasks-empty">
@@ -396,6 +398,8 @@ function WeekGrid({
   ws,
   days,
   grouped,
+  employeeId,
+  onEmployeeChange,
   day,
   onDayChange,
   onOpenTask,
@@ -403,6 +407,8 @@ function WeekGrid({
   ws: Workspace;
   days: DateOnly[];
   /** The bars of every employee: the grouping is made once (F21). */
+  employeeId: string | null;
+  onEmployeeChange: (id: string) => void;
   grouped: Map<string, PhoneBar[]>;
   day: DateOnly;
   onDayChange: (day: DateOnly) => void;
@@ -435,13 +441,13 @@ function WeekGrid({
         const lanes = lanesOf(employeeBars);
         return (
           <div key={employee.id} className="phone-week-row" data-testid={`phone-week-row-${employee.id}`}>
-            <div className="phone-week-name">
+            <button type="button" className="phone-week-name"
+              aria-pressed={employeeId === employee.id} onClick={() => onEmployeeChange(employee.id)}>
               {employee.fullName}
               <span className="muted">
-                {' '}
-                · {ws.roles.find((role) => role.id === employee.roleId)?.name ?? ''}
+                {ws.roles.find((role) => role.id === employee.roleId)?.name ?? ''}
               </span>
-            </div>
+            </button>
             <div className="phone-week-bars" style={{ height: `${lanes * 20 + 2}px` }}>
               {employeeBars.map((bar) => {
                 const geometry = barGeometry(bar, days);

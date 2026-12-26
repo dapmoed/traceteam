@@ -49,7 +49,7 @@ function snapshotOf(payload: unknown): SnapshotV1 {
     rev: 12,
     createdAt: '2026-12-09T10:00:00Z',
     asOfDay: TODAY,
-    payload,
+    payload: { ...(payload as object), datasetId: 'dataset-1', generationId: 'generation-1' },
   };
 }
 
@@ -145,7 +145,7 @@ describe('T37 the local copy of the phone', () => {
     expect(localStorage.getItem(PHONE_ACTIVE_KEY)).toBeNull();
     expect(readWorkspace()?.rev).toBe(12);
 
-    const next = { ...snapshot, rev: 13, asOfDay: '2026-12-10' };
+    const next = { ...snapshot, rev: 13, asOfDay: '2026-12-10', payload: { ...(snapshot.payload as object), rev: 13, asOfDay: '2026-12-10' } };
     const result = publishCopy(next, {
       serverId: next.serverId,
       datasetId: next.datasetId,
@@ -172,7 +172,7 @@ describe('T37 the local copy of the phone', () => {
     expect(publishCopy(snapshot, trusted).ok).toBe(true);
     const pointerBefore = localStorage.getItem(PHONE_ACTIVE_KEY);
     expect(pointerBefore).not.toBeNull();
-    const next = { ...snapshot, rev: 13, asOfDay: '2026-12-10' };
+    const next = { ...snapshot, rev: 13, asOfDay: '2026-12-10', payload: { ...(snapshot.payload as object), rev: 13, asOfDay: '2026-12-10' } };
     const nextTrusted = { ...trusted, rev: 13 };
 
     // The metadata of the new version is not written: the publication fails
@@ -1266,7 +1266,7 @@ describe('T37 the native bridge of the phone (review #06)', () => {
       }
       if (cmd === 'phone_refresh_copy') {
         return {
-          copyJson: JSON.stringify({ ...snapshot, rev: 13 }),
+          copyJson: JSON.stringify({ ...snapshot, rev: 13, payload: { ...(snapshot.payload as object), rev: 13 } }),
           lastSuccessAt: 1_700_000_200,
           rev: 13,
           generationId: snapshot.generationId,

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::dto::AppErrorDto;
 use crate::commands::workspace::AppState;
 use crate::db::backup::{
-    backup_names, current_dataset_id, list_backups_for_dataset, missed_backup_pending,
+    backup_names, current_dataset_id, list_backups_for_dataset, scheduled_entries, daily_file_name, BackupValidity, BackupEntry,
     rotate_daily_copies_protected, run_daily_backup_copy, run_manual_backup, BackupKind,
 };
 use crate::db::restore::{
@@ -95,8 +95,11 @@ fn kind_name(kind: BackupKind) -> &'static str {
 }
 
 fn entries_of(dir: &Path, dataset_id: Option<&str>) -> Vec<BackupEntryDto> {
-    list_backups_for_dataset(dir, dataset_id)
-        .into_iter()
+    entry_dtos(list_backups_for_dataset(dir, dataset_id))
+}
+
+fn entry_dtos(entries: Vec<BackupEntry>) -> Vec<BackupEntryDto> {
+    entries.into_iter()
         .map(|entry| BackupEntryDto {
             name: entry.name,
             kind: kind_name(entry.kind).to_string(),
@@ -179,6 +182,7 @@ pub async fn backup_status(
     folder: Option<String>,
     keep: usize,
     today: String,
+    days: Option<Vec<String>>,
 ) -> Result<BackupStatusDto, AppErrorDto> {
     let db = std::sync::Arc::clone(&state.db);
     let db_path = state.db_path.clone();
@@ -195,8 +199,13 @@ pub async fn backup_status(
         };
         // The walk of the folder and the check of the copies are made outside
         // the lock of the working database (F18).
-        let copies = entries_of(&dir, Some(&dataset_id));
-        let missed = missed_backup_pending(&dir, &today);
+        let entries = match days {
+            Some(days) => scheduled_entries(&dir, &days, &dataset_id),
+            None => list_backups_for_dataset(&dir, Some(&dataset_id)),
+        };
+        let name = daily_file_name(&today);
+        let missed = !entries.iter().any(|e| e.name == name && e.owned && e.validity == BackupValidity::Valid);
+        let copies = entry_dtos(entries);
         Ok(BackupStatusDto {
             folder: dir.to_string_lossy().to_string(),
             keep,
@@ -444,6 +453,7 @@ pub async fn restore_backup(
             Some(expected_fingerprint.as_str()),
         )?;
         let dataset_id = guard.as_ref().map(dataset_of).transpose()?;
+        drop(guard);
         Ok(MaintenanceResultDto {
             ok: true,
             message: format!("База восстановлена из копии {}", source.display()),

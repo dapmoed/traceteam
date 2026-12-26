@@ -60,7 +60,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     const lastFinished = draft ? null : findLastFinishedMeeting(ws);
     const note = draft ? meetingNoteOf(ws, draft.id) : null;
     const initialNotes = draft ? (draft.notes ?? note?.body ?? '') : '';
-    const stage: MeetingStage = draft && Number(draft.stage) === 2 ? 'employee' : 'analyst';
+    const stage: MeetingStage = Number((draft ?? lastFinished)?.stage) === 2 ? 'employee' : 'analyst';
     const discussed = draft ? discussedIds(ws, draft.id) : [];
     const cursorId =
       draft?.cursorId && ws.tasks.some((t) => t.id === draft.cursorId) ? draft.cursorId : null;
@@ -591,12 +591,14 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
     [noteEmployeeId, ws.notes],
   );
 
+  const resultNotes = snapshot?.comments.filter(comment => comment.scope === 'meeting')
+    .map(comment => comment.body).join('\n');
   return (
-    <div className="daily-screen" data-testid="daily-screen">
+    <div className={finished ? 'daily-screen daily-complete' : 'daily-screen'} data-testid="daily-screen">
       <div className="daily-header">
         <h2 className="toolbar-title">Дейли</h2>
         <span className="muted" data-testid="daily-date">
-          {formatRu(effectiveMeeting.date)}
+          {formatRu(snapshot?.date ?? effectiveMeeting.date)}
         </span>
         <div className="daily-stage-switch">
           <button
@@ -621,11 +623,13 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           </button>
         </div>
         <span className="daily-progress" data-testid="daily-progress">
-          {stage === 'analyst'
+          {snapshot
+            ? `Обсудили ${snapshot.statistics.discussed} из ${snapshot.decisions.length}`
+            : stage === 'analyst'
             ? `Этап 1: ${analystStat.done} из ${analystStat.total}`
             : `Этап 2: ${employeeStat.done} из ${employeeStat.total}`}
         </span>
-        {stage === 'employee' ? (
+        {!finished && stage === 'employee' ? (
           <label className="daily-filter">
             <input
               type="checkbox"
@@ -639,6 +643,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
         <button
           type="button"
           className="btn"
+          hidden={finished}
           data-testid="daily-create"
           ref={createButtonRef}
           disabled={locked}
@@ -648,23 +653,20 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
         </button>
         <button
           type="button"
-          className="btn btn-primary"
+          className={finished ? 'daily-result-status' : 'btn btn-primary'}
           data-testid="daily-finish"
           disabled={finishing || finished}
           onClick={() => {
             void finishMeeting();
           }}
         >
-          {finished ? 'Встреча завершена' : finishing ? 'Завершение…' : 'Завершить встречу'}
+          {finished ? <span data-testid="daily-finish-status">Встреча завершена</span> : finishing ? 'Завершение…' : 'Завершить встречу'}
         </button>
         {finished ? (
           <>
-            <span className="muted" data-testid="daily-finish-status">
-              Встреча завершена
-            </span>
             <button
               type="button"
-              className="btn"
+              className="btn btn-primary"
               data-testid="daily-start-next"
               onClick={startNextMeeting}
             >
@@ -688,7 +690,22 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
         </p>
       ) : null}
 
-      {stage === 'analyst' ? (
+      {finished ? (
+        snapshot ? (
+          <section className="daily-blocks" data-testid="daily-analyst-stage">
+            <h3 className="daily-block-title">Итоги обсуждения</h3>
+            {snapshot.decisions.map(item => (
+              <div className="daily-result-row" key={item.taskId}>
+                <span>{item.key} {item.title}</span>
+                <button type="button" disabled aria-pressed={item.discussed}
+                  data-testid={`daily-discuss-${item.key ?? item.taskId}`}>
+                  {item.discussed ? '✓ Обсудили' : 'Не обсуждали'}
+                </button>
+              </div>
+            ))}
+          </section>
+        ) : <p role="alert">Сохранённые итоги встречи недоступны</p>
+      ) : stage === 'analyst' ? (
         <AnalystStage
           blocks={blocks}
           today={effectiveMeeting.date}
@@ -746,7 +763,7 @@ export function Daily({ ws, dispatch, today }: DailyProps) {
           className="register-search"
           rows={3}
           data-testid="daily-notes"
-          value={notes}
+          value={finished ? resultNotes || ws.meetings.find(item => item.id === finishedId)?.notes || notes : notes}
           disabled={locked}
           onChange={(e) => {
             if (finishingRef.current || finishedRef.current) return;

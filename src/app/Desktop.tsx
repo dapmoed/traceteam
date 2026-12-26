@@ -25,6 +25,7 @@ interface DesktopState {
 export function Desktop() {
   const [state, setState] = useState<DesktopState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // The number of the attempts of the first read: the retry repeats it (F17).
   const [attempt, setAttempt] = useState(0);
@@ -133,12 +134,16 @@ export function Desktop() {
 
   const endRestore = useCallback(async (): Promise<Result<void>> => {
     if (!store) return ok(undefined);
-    try {
-      const reloaded = await store.reload();
-      return reloaded.ok ? ok(undefined) : reloaded;
-    } finally {
-      store.endMaintenance();
+    setLoading(true);
+    const reloaded = await store.reload();
+    setLoading(false);
+    if (!reloaded.ok) {
+      setRestoreError(reloaded.error.message);
+      return reloaded;
     }
+    setRestoreError(null);
+    store.endMaintenance();
+    return ok(undefined);
   }, [store]);
 
   const generationKey = state?.ws.generationId;
@@ -149,6 +154,17 @@ export function Desktop() {
         // The state of the load is above the choice of the section: every
         // section shows the reason and the retry after a failure of the first
         // read (F17).
+        if (restoreError !== null) {
+          return (
+            <section className="placeholder-screen">
+              <h2>Не удалось перечитать базу после восстановления</h2>
+              <p role="alert">{restoreError}</p>
+              <button type="button" className="btn" disabled={loading} onClick={() => void endRestore()}>
+                Повторить чтение
+              </button>
+            </section>
+          );
+        }
         if (!state) {
           return (
             <section className="placeholder-screen" data-testid="workspace-loading">

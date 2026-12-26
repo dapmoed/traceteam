@@ -11,7 +11,7 @@ import {
   formatSize,
   loadBackupSchedulerState,
   MAINTENANCE_EVENT,
-  missedDays,
+  dailyCopyOf,
   restoreWarning,
   rotationPlan,
 } from '../../application/maintenance';
@@ -43,8 +43,14 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
   const [busy, setBusy] = useState(false);
   const folder = prefs.backup.folder;
   const keep = prefs.backup.keep;
+  // Retention affects the local preview, not which files the folder contains.
+  const keepRef = useRef(keep);
+  useEffect(() => { keepRef.current = keep; }, [keep]);
   const [selectedState, setSelectedState] = useState<{ folder: string | null; copy: BackupCopy } | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const statusToken = useRef(0);
+  const folderVersion = useRef(0);
   const [verifiedState, setVerifiedState] = useState<{
     folder: string | null;
     path: string;
@@ -54,6 +60,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
   /** The phase of the restore: the wait, the preparation, the replace and the
    * reread are separate steps (F16). */
   const [phase, setPhase] = useState<'idle' | 'confirm' | 'preparing' | 'running' | 'reloading'>('idle');
+  const [consent, setConsent] = useState<typeof verifiedState>(null);
   const verifyToken = useRef(0);
   const folderRef = useRef(folder);
 
@@ -64,10 +71,13 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
   useEffect(() => {
     if (folderRef.current !== folder) {
       folderRef.current = folder;
+      folderVersion.current++;
+      setChecking(false);
+      setStatusError(null);
       verifyToken.current += 1;
       setStatus(null);
       setSelectedState(null);
-      setConfirmed(false);
+      setConsent(null);
       setVerifiedState(null);
       setNotice(null);
       setError(null);
@@ -102,7 +112,8 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       ? verified
       : null;
   /** The rows are not active until the current list has been read (F03). */
-  const listReady = status !== null;
+  const listReady = status !== null && !statusError;
+  const confirmed = !!verifiedForSelection && consent === verifiedForSelection;
 
   const pruneSelection = useCallback(
     (copies: BackupCopy[]) => {
@@ -130,7 +141,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
   );
 
   // The state of the copies is read when the screen opens and after every
-  // change of the folder or of the depth of the storage. The daily copy and
+  // change of the folder. The daily copy and
   // the catch-up copy are made by the scheduler of the application lifecycle
   // (review #05); the screen only shows its state and follows its events.
   useEffect(() => {
@@ -138,37 +149,26 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
     const refreshStatus = () => {
       // The answer of a previous folder or of a previous request is ignored
       // (F03).
-      const token = verifyToken.current;
-      void activePort.status(folder, keep, current).then((result) => {
-        if (!alive) return;
-        if (token !== verifyToken.current) return;
+      const token = ++statusToken.current;
+      void activePort.status(folder, keepRef.current, current).then((result) => {
+        if (!alive || token !== statusToken.current) return;
         if (result.ok) {
-          const next = result.value;
-          setStatus(next);
-          setSelectedState((prev) =>
-            prev &&
-            prev.folder === folder &&
-            next.copies.some(
-              (item) =>
-                item.path === prev.copy.path &&
-                item.name === prev.copy.name &&
-                item.size === prev.copy.size,
-            )
-              ? prev
-              : null,
-          );
-          setVerifiedState((prev) =>
-            prev &&
-            prev.folder === folder &&
-            next.copies.some((item) => item.path === prev.path && item.size === prev.size)
-              ? prev
-              : null,
-          );
-        } else setError(result.error.message);
+          setStatusError(null);
+          setStatus(result.value);
+          pruneSelection(result.value.copies);
+        } else {
+          setStatus(null);
+          setStatusError(result.error.message);
+          pruneSelection([]);
+          setConsent(null);
+          verifyToken.current++;
+          setChecking(false);
+        }
       });
     };
     const applySchedulerState = () => {
       const scheduler = loadBackupSchedulerState();
+      if (folder && scheduler.lastFolder && scheduler.lastFolder !== folder) return;
       if (scheduler.lastRunDay === current && scheduler.lastMessage) {
         setNotice(scheduler.lastMessage);
       }
@@ -187,7 +187,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       alive = false;
       window.removeEventListener(MAINTENANCE_EVENT, onMaintenance);
     };
-  }, [activePort, current, folder, keep]);
+  }, [activePort, current, folder, pruneSelection]);
 
   const handleKeep = useCallback(
     (value: number) => {
@@ -216,28 +216,18 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
     }
   }, [activePort, onChanged, prefs.backup]);
 
-  const handleCreate = useCallback(async () => {
+  const handleCreate = useCallback(async (beforeUpdate = false) => {
+    const version = folderVersion.current;
     setBusy(true);
-    const result = await activePort.run(folder, keep, current, true, backupStamp(current));
+    const stamp = beforeUpdate ? `${current}-pre-update` : backupStamp(current);
+    const result = await activePort.run(folder, keep, current, true, stamp);
     setBusy(false);
+    if (version !== folderVersion.current) return;
     if (result.ok) {
+      statusToken.current++;
       setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
       pruneSelection(result.value.copies);
-      setNotice(result.value.message);
-      setError(null);
-    } else {
-      setError(result.error.message);
-    }
-  }, [activePort, current, folder, keep, pruneSelection]);
-
-  const handleCreateBeforeUpdate = useCallback(async () => {
-    setBusy(true);
-    const result = await activePort.run(folder, keep, current, true, `${current}-pre-update`);
-    setBusy(false);
-    if (result.ok) {
-      setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
-      pruneSelection(result.value.copies);
-      setNotice(`Копия перед обновлением создана: ${result.value.message}`);
+      setNotice(beforeUpdate ? `Копия перед обновлением создана: ${result.value.message}` : result.value.message);
       setError(null);
     } else {
       setError(result.error.message);
@@ -248,9 +238,17 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
     async (copy: BackupCopy) => {
       const requestFolder = folder;
       const token = ++verifyToken.current;
-      const result = await activePort.verify(copy.path);
+      setConsent(null);
+      setVerifiedState(null);
+      setChecking(true);
+      setNotice(null);
+      setError(null);
+      const result = await activePort.verify(copy.path).catch(() =>
+        err<never>({ code: 'VERIFY_FAILED', message: 'Не удалось проверить копию', retryable: true }),
+      );
       // A delayed answer of another folder or of a previous check is ignored.
       if (folderRef.current !== requestFolder || token !== verifyToken.current) return;
+      setChecking(false);
       if (!result.ok) {
         setError(result.error.message);
         setVerifiedState(null);
@@ -288,7 +286,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
     async (copy: BackupCopy) => {
       const requestFolder = folder;
       setSelectedState({ folder: requestFolder, copy });
-      setConfirmed(false);
+      setConsent(null);
       setPhase('confirm');
       setNotice(null);
       setError(null);
@@ -300,7 +298,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
 
   const handleRestore = useCallback(async () => {
     // The restore starts only from the confirmed and checked copy (F04).
-    if (!selected || !confirmed || !verifiedForSelection) return;
+    if (!listReady || checking || !selected || !confirmed || !verifiedForSelection) return;
     if (phase !== 'confirm') return;
     const requestFolder = folder;
     setBusy(true);
@@ -365,7 +363,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       setStatus((prev) => (prev ? { ...prev, copies: result.value.copies } : prev));
       setNotice(result.value.message);
       setSelectedState(null);
-      setConfirmed(false);
+      setConsent(null);
       setVerifiedState(null);
       setPhase('idle');
       if (reloadResult.ok) {
@@ -377,17 +375,17 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
       setError(result.error.message);
       if (result.error.code === 'SOURCE_CHANGED' || result.error.code === 'RESTORE_NOT_VERIFIED') {
         // The file changed after the check: a new confirmation is required.
-        setConfirmed(false);
+        setConsent(null);
         setVerifiedState(null);
         setPhase('confirm');
       }
     } else {
       setError(`${result.error.message}. ${reloadResult.error.message}`);
     }
-    setPhase('confirm');
-  }, [activePort, confirmed, folder, onRestoreBegin, onRestoreEnd, phase, selected, verifiedForSelection]);
+    if (!result.ok) setPhase('confirm');
+  }, [activePort, checking, listReady, confirmed, folder, onRestoreBegin, onRestoreEnd, phase, selected, verifiedForSelection]);
 
-  const missed = useMemo(() => (status ? missedDays(status.copies, current) : []), [current, status]);
+  const hasToday = status && dailyCopyOf(status.copies, current);
   const rotation = useMemo(
     () => (status ? rotationPlan(status.copies, keep) : []),
     [keep, status],
@@ -415,6 +413,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
           type="button"
           className="btn"
           data-testid="backup-choose-folder"
+          disabled={busy}
           onClick={() => void handleChooseFolder()}
         >
           Выбрать папку
@@ -438,6 +437,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
             max={365}
             value={keep}
             data-testid="backup-keep"
+            disabled={busy}
             onChange={(event) => handleKeep(Number(event.target.value))}
           />
           <small>От 1 до 365 копий</small>
@@ -451,13 +451,15 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
 
       <div className="backup-block">
         <h3>Состояние</h3>
-        {missed.length > 0 ? (
+        {!status ? (
+          <p className="muted">{statusError ? 'Наличие копии не подтверждено' : 'Проверяем наличие копии…'}</p>
+        ) : !hasToday ? (
           <p className="backup-warn" data-testid="backup-missed">
-            Пропущено дневных копий: {missed.length}. Будет создана одна догоняющая копия.
+            Пригодной дневной копии за сегодня в этой папке нет.
           </p>
         ) : (
           <p className="muted" data-testid="backup-uptodate">
-            Дневная копия за текущий день есть, пропусков нет.
+            Дневная копия за сегодня проверена.
           </p>
         )}
         <p className="muted" data-testid="backup-encryption">
@@ -467,7 +469,7 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
           type="button"
           className="btn"
           data-testid="backup-create"
-          disabled={busy}
+          disabled={busy || !listReady}
           onClick={() => void handleCreate()}
         >
           Создать копию сейчас
@@ -476,8 +478,8 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
           type="button"
           className="btn"
           data-testid="backup-create-update"
-          disabled={busy}
-          onClick={() => void handleCreateBeforeUpdate()}
+          disabled={busy || !listReady}
+          onClick={() => void handleCreate(true)}
         >
           Создать копию перед обновлением
         </button>
@@ -492,9 +494,9 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
           {notice}
         </div>
       ) : null}
-      {error ? (
+      {error || statusError ? (
         <div className="trash-error" role="alert" data-testid="backup-error">
-          {error}
+          {error ?? statusError}
         </div>
       ) : null}
 
@@ -577,15 +579,19 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
                   ? 'База восстановлена, читаем её заново'
                   : verifiedForSelection
                     ? 'Копия проверена: подтвердите восстановление'
-                    : 'Копия проверяется: подтверждение станет доступно после проверки'}
+                    : checking ? 'Копия проверяется: подтверждение станет доступно после проверки'
+                    : 'Нет действующей проверки. Проверьте копию снова.'}
           </p>
+          {phase === 'confirm' && !checking && !verifiedForSelection ? (
+            <button type="button" className="btn" onClick={() => void handleVerify(selected)}>Проверить снова</button>
+          ) : null}
           <label className="backup-field">
             <input
               type="checkbox"
               data-testid="backup-confirm-check"
               checked={confirmed}
-              disabled={phase !== 'confirm'}
-              onChange={(event) => setConfirmed(event.target.checked)}
+              disabled={phase !== 'confirm' || !verifiedForSelection || checking}
+              onChange={(event) => setConsent(event.target.checked ? verifiedForSelection : null)}
             />
             <span>Я подтверждаю восстановление из копии {selected.name}</span>
           </label>
@@ -605,8 +611,10 @@ export function Backup({ prefs, onChanged, today, port, onRestoreBegin, onRestor
               data-testid="backup-restore-cancel"
               disabled={phase !== 'confirm'}
               onClick={() => {
+                verifyToken.current++;
+                setChecking(false);
                 setSelectedState(null);
-                setConfirmed(false);
+                setConsent(null);
                 setVerifiedState(null);
                 setPhase('idle');
                 // The notice of the checked copy is not relevant any more: the

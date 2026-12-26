@@ -345,7 +345,7 @@ export function nextScheduledBackup(
 
 /** The part of the port that the scheduler needs. */
 export interface BackupRunnerPort {
-  status(folder: string | null, keep: number, today: string): Promise<import('./contracts').Result<MaintenanceStatus>>;
+  status(folder: string | null, keep: number, today: string, days?: string[]): Promise<import('./contracts').Result<MaintenanceStatus>>;
   run(
     folder: string | null,
     keep: number,
@@ -433,7 +433,9 @@ async function runScheduledBackupInner(
 
   let statusResult: import('./contracts').Result<MaintenanceStatus>;
   try {
-    statusResult = await port.status(folder, keep, today);
+    const days = new Set([today, previousDay(today)]);
+    if (state.lastCopyDay) days.add(state.lastCopyDay);
+    statusResult = await port.status(folder, keep, today, [...days]);
   } catch {
     statusResult = {
       ok: false,

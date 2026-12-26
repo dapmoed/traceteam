@@ -272,3 +272,15 @@
 .meeting-markdown { max-height: 320px; overflow: auto; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; font-size: var(--fs-sm); white-space: pre-wrap; margin: 0; }
 .meeting-history { display: flex; flex-direction: column; gap: 8px; }
 .meeting-history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+
+.daily-complete .daily-header { gap: 8px; }
+.daily-complete .daily-header .btn:disabled { background: transparent; border-color: transparent; color: var(--text-muted); cursor: default; }
+.daily-complete .daily-header .btn[aria-pressed="false"],
+.daily-complete .daily-header [hidden] { display: none; }
+.daily-result-status, .daily-result-row button {
+  background: transparent; border: 0; padding: 0; color: var(--text-muted); font: inherit; white-space: nowrap;
+}
+.daily-result-status, .daily-result-row button[aria-pressed="true"] { color: var(--accent-strong); }
+.daily-result-row {
+  display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border);
+}

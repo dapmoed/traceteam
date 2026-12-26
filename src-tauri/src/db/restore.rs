@@ -14,7 +14,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::backup::{backup_database, file_fingerprint, with_read_only_no_sidecars, BackupError};
+use crate::db::backup::{backup_database_new, file_fingerprint, with_read_only_no_sidecars, BackupError};
 use crate::db::migrate::{latest_version, migrate_connection, MigrateOptions};
 use crate::util::is_date_only;
 
@@ -73,20 +73,21 @@ fn write_journal(db_path: &Path, journal: &RestoreJournal) -> Result<(), BackupE
     let stamp = &journal.stamp;
     let path = journal_path(db_path, stamp);
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = parent.join(format!(".{stamp}.restore-state.json.tmp"));
+    // Recovery inspects the actual files and generation, so one immutable
+    // record before the first move is sufficient for all crash points.
     let bytes = serde_json::to_vec(journal)
         .map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
-    {
-        use std::io::Write;
-        let mut file = std::fs::File::create(&tmp)
-            .map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
-        file.write_all(&bytes)
-            .map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
-        file.sync_all()
-            .map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
-    }
-    std::fs::rename(&tmp, &path)
-        .map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
+    use std::io::Write;
+    let tmp = parent.join(format!(".{stamp}.journal-{}", Uuid::new_v4().simple()));
+    let mut file = std::fs::File::create_new(&tmp)
+        .map_err(|e| err(format!("Не удалось создать журнал восстановления: {e}")))?;
+    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    drop(file);
+    // Link publishes a complete file exclusively, even if a journal appeared
+    // while we were preparing the replacement. Never truncate another journal.
+    let published = written.and_then(|_| std::fs::hard_link(&tmp, &path));
+    let _ = std::fs::remove_file(&tmp);
+    published.map_err(|e| err(format!("Не удалось сохранить журнал восстановления: {e}")))?;
     sync_parent_dir(parent);
     Ok(())
 }
@@ -675,14 +676,22 @@ pub fn restore_database_checked(
     // 1. Сначала фиксируется источник: копия пользователя копируется во
     // временный файл до создания страховочной копии, поэтому совпадение имён
     // или изменение файла на диске не может подменить выбранную копию.
-    let staged = parent.join(format!(".{stamp}.restore"));
-    if staged.exists() {
-        let _ = std::fs::remove_file(&staged);
+    if std::fs::symlink_metadata(journal_path(db_path, &stamp)).is_ok() {
+        return Err(err("Уже существует журнал восстановления. Откройте приложение заново".into()));
     }
-    std::fs::copy(source, &staged).map_err(|e| {
+    let token = Uuid::new_v4().simple().to_string();
+    let staged = parent.join(format!(".{stamp}.{token}.restore"));
+    let old = parent.join(format!(".{stamp}.{token}.old"));
+    let mut output = std::fs::File::create_new(&staged)
+        .map_err(|e| err(format!("Не удалось создать временную базу: {e}")))?;
+    let copied = std::fs::File::open(source)
+        .and_then(|mut input| std::io::copy(&mut input, &mut output))
+        .and_then(|_| output.sync_all());
+    drop(output);
+    if let Err(error) = copied {
         let _ = std::fs::remove_file(&staged);
-        err(format!("Не удалось зафиксировать выбранную копию: {e}"))
-    })?;
+        return Err(err(format!("Не удалось зафиксировать выбранную копию: {error}")));
+    }
     if let Some(expected) = expected_fingerprint {
         let actual = file_fingerprint(&staged)?;
         if actual != expected {
@@ -708,24 +717,22 @@ pub fn restore_database_checked(
     // 2. Уникальная страховочная копия текущего состояния. Прежние
     // страховочные копии не перезаписываются и не удаляются.
     let token = Uuid::new_v4().simple().to_string();
-    let safety_copy = safety_dir.join(format!("traceteam-safety-{stamp}-{}.db", &token[..8]));
-    if let Err(e) = (|| -> Result<(), BackupError> {
-        let conn = Connection::open(db_path)
-            .map_err(|e| err(format!("Не удалось открыть базу для страховочной копии: {e}")))?;
-        backup_database(&conn, &safety_copy)
-    })() {
-        let _ = std::fs::remove_file(&staged);
-        remove_sidecars(&staged);
-        return Err(e);
-    }
+    let safety_name = format!("traceteam-safety-{stamp}-{token}.db");
+    let safety_copy = match Connection::open(db_path)
+        .map_err(|e| err(format!("Не удалось открыть базу для страховочной копии: {e}")))
+        .and_then(|conn| backup_database_new(&conn, safety_dir, &safety_name))
+    {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            remove_sidecars(&staged);
+            return Err(error);
+        }
+    };
 
     // 3. Замена файла: перед первым изменением рабочей базы пишется
     // устойчивый журнал фаз (R05), поэтому прерванный процесс распознаётся
     // следующим запуском.
-    let old = parent.join(format!(".{stamp}.old"));
-    if old.exists() {
-        let _ = std::fs::remove_file(&old);
-    }
     let staged_name = staged
         .file_name()
         .and_then(|n| n.to_str())
@@ -736,7 +743,7 @@ pub fn restore_database_checked(
         .and_then(|n| n.to_str())
         .unwrap_or(".traceteam.old")
         .to_string();
-    let mut journal = RestoreJournal {
+    let journal = RestoreJournal {
         phase: "prepared".into(),
         stamp: stamp.clone(),
         old_name,
@@ -760,8 +767,6 @@ pub fn restore_database_checked(
         }
     }
     crash_if_requested("after_rename_old");
-    journal.phase = "moved_old".into();
-    write_journal(db_path, &journal)?;
     crash_if_requested("moved_old");
     if let Err(e) = std::fs::rename(&staged, db_path) {
         let _ = std::fs::remove_file(&staged);
@@ -775,8 +780,6 @@ pub fn restore_database_checked(
             ))),
         };
     }
-    journal.phase = "published".into();
-    write_journal(db_path, &journal)?;
     crash_if_requested("published");
 
     // 4. Проверка новой базы до удаления старой: полный WorkspaceDto после

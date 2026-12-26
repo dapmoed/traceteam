@@ -70,6 +70,18 @@ fn large_snapshot(rev: i64, generation: &str, tasks: usize) -> SnapshotV1 {
             })
         })
         .collect();
+    let mut workspace: SnapshotV1 = serde_json::from_str(include_str!("../../tests/fixtures/contracts/snapshot-v1.json")).unwrap();
+    workspace.payload["datasetId"] = "dataset-1".into();
+    workspace.payload["generationId"] = generation.into();
+    workspace.payload["rev"] = rev.into();
+    let template = workspace.payload["tasks"][0].clone();
+    workspace.payload["tasks"] = payload.into_iter().map(|row| {
+        let mut task = template.clone();
+        task["id"] = row["id"].clone();
+        task["title"] = row["title"].clone();
+        task["description"] = row["comment"].clone();
+        task
+    }).collect();
     SnapshotV1 {
         schema_version: 1,
         server_id: "srv-1".to_string(),
@@ -78,11 +90,7 @@ fn large_snapshot(rev: i64, generation: &str, tasks: usize) -> SnapshotV1 {
         rev,
         created_at: "2026-12-09T10:00:00Z".to_string(),
         as_of_day: "2026-12-09".to_string(),
-        payload: serde_json::json!({
-            "schemaVersion": 1,
-            "asOfDay": "2026-12-09",
-            "tasks": payload,
-        }),
+        payload: workspace.payload,
     }
 }
 
@@ -168,8 +176,7 @@ fn f20_the_work_with_the_body_of_the_copy_is_not_done_twice() {
     // counted once.
     let start = Instant::now();
     for _ in 0..100 {
-        let bytes = std::fs::read(&copy_file).expect("read");
-        let _checksum = sha256_hex(&bytes);
+        let _checksum = traceteam_lib::sync::phone_client::copy_file_digest(&copy_file).unwrap();
     }
     let new_work = start.elapsed();
 
@@ -221,4 +228,22 @@ fn f20_the_damage_of_the_body_or_of_the_metadata_is_found_and_repaired() {
     assert!(!meta.copy_sha256.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn g18_streaming_matches_memory_for_multiple_file_sizes() {
+    let dir = temp_dir("g18");
+    let file = dir.join("copy.json");
+    for size in [4096, 1_048_576, 8_388_608] {
+        let bytes = vec![b'x'; size];
+        std::fs::write(&file, &bytes).unwrap();
+        let expected = sha256_hex(&bytes);
+        drop(bytes);
+        let start = Instant::now();
+        for _ in 0..10 {
+            assert_eq!(traceteam_lib::sync::phone_client::copy_file_digest(&file).unwrap(), expected);
+        }
+        println!("size={size} ten_checks_us={}", start.elapsed().as_micros());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

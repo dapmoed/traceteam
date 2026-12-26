@@ -214,11 +214,7 @@ fn publish_replace(tmp: &Path, dest: &Path, owner: Option<&str>) -> Result<u64, 
     // Test-only crash point: the child test process stops right before the
     // publication of the copy (F01).
     crate::db::restore::crash_if_requested("backup_before_publish");
-    let parent = dest.parent().ok_or_else(|| BackupError("Некорректный путь копии".into()))?;
-    let file_name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| BackupError("Некорректное имя копии".into()))?;
+    let file_name = dest.file_name().unwrap_or_default().to_string_lossy();
     if let Ok(meta) = fs::symlink_metadata(dest) {
         if !meta.file_type().is_file() {
             let _ = std::fs::remove_file(tmp);
@@ -235,40 +231,24 @@ fn publish_replace(tmp: &Path, dest: &Path, owner: Option<&str>) -> Result<u64, 
             }
         }
     }
-    let had_dest = fs::symlink_metadata(dest).is_ok();
-    // The former copy is moved aside under a name of this operation: a foreign
-    // file with the fixed name `.old` is never deleted (F01).
-    let old = parent.join(unique_artifact_name(file_name, "old"));
-    if had_dest {
-        std::fs::rename(dest, &old).map_err(|e| {
-            let _ = std::fs::remove_file(tmp);
-            BackupError(format!("Не удалось заменить копию: {e}"))
-        })?;
-    }
-    if let Err(e) = std::fs::rename(tmp, dest) {
-        if had_dest {
-            let _ = std::fs::rename(&old, dest);
+    // Validate before the single atomic rename. The old name remains live
+    // even if the process exits immediately before publication.
+    let result = (|| {
+        let file = OpenOptions::new().read(true).write(true).open(tmp).map_err(|e| BackupError(e.to_string()))?;
+        let size = file.metadata().map_err(|e| BackupError(e.to_string()))?.len();
+        file.sync_all().map_err(|e| BackupError(e.to_string()))?;
+        drop(file);
+        crate::db::restore::crash_if_requested("backup_at_rename");
+        fs::rename(tmp, dest).map_err(|e| BackupError(format!("Не удалось опубликовать копию: {e}")))?;
+        if let Some(dir) = dest.parent().and_then(|path| File::open(path).ok()) {
+            let _ = dir.sync_all();
         }
-        let _ = std::fs::remove_file(tmp);
-        return Err(BackupError(format!("Не удалось опубликовать копию: {e}")));
+        Ok(size)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    // The published copy is readable and of non-zero size; otherwise the old
-    // copy is returned and the operation is reported as a failure.
-    let checked = check_readable_copy(dest);
-    let size = match checked {
-        Ok(size) => size,
-        Err(error) => {
-            let _ = std::fs::remove_file(dest);
-            if had_dest {
-                let _ = std::fs::rename(&old, dest);
-            }
-            return Err(error);
-        }
-    };
-    if had_dest {
-        let _ = std::fs::remove_file(&old);
-    }
-    Ok(size)
+    result
 }
 
 /// Copy a live database with SQLite Online Backup API to a temporary file,
@@ -280,7 +260,7 @@ pub fn backup_database(conn: &Connection, dest: &Path) -> Result<(), BackupError
 
 /// Creates a new copy at a unique path in `dir` without replacing any existing
 /// file (R03). The base name is used as is; collisions get `-2`, `-3`, ...
-fn backup_database_new(conn: &Connection, dir: &Path, base_name: &str) -> Result<PathBuf, BackupError> {
+pub(super) fn backup_database_new(conn: &Connection, dir: &Path, base_name: &str) -> Result<PathBuf, BackupError> {
     let stem = base_name.strip_suffix(".db").unwrap_or(base_name);
     for index in 1..=10_000 {
         let file_name = if index == 1 {
@@ -351,10 +331,9 @@ pub fn backup_before_migration(db_path: &Path, current_version: i64, backup_dir:
         return Err(BackupError("Папка резервных копий недоступна".into()));
     }
     let stem = db_path.file_stem().and_then(|s| s.to_str()).unwrap_or("traceteam");
-    let dest = dir.join(format!("{stem}.pre-migration-v{current_version}.bak.db"));
+    let name = format!("{stem}.pre-migration-v{current_version}.bak.db");
     let conn = Connection::open(db_path).map_err(|e| BackupError(format!("Не удалось открыть базу для копирования: {e}")))?;
-    backup_database(&conn, &dest)?;
-    Ok(dest)
+    backup_database_new(&conn, &dir, &name)
 }
 
 // ---------- Daily and manual copies, the rotation of the daily copies (T34) ----------
@@ -486,125 +465,21 @@ pub fn backup_belongs_to(path: &Path, dataset_id: &str) -> bool {
     backup_dataset_id(path).as_deref() == Some(dataset_id)
 }
 
-/// The result of the check of the copy.
-enum ProbeFailure {
-    /// The copy cannot be restored.
-    Invalid(String),
-    /// The copy could not be checked.
-    Unknown(String),
-}
-
-/// Checks one copy of the database without changing it (F02). The file is
-/// opened read-only: the integrity, the foreign keys and the mandatory rows of
-/// the workspace are checked in one pass. The check of the application
-/// structure is the same one that `verify_restore_source` uses, so the state
-/// of the copy and the result of the restore agree.
+/// Use exactly the same isolated migration and full workspace read as restore.
+/// Ownership is independent of readability (an invalid copy is never rotated).
 pub fn probe_copy(path: &Path) -> CopyProbe {
+    let unknown = |reason| CopyProbe { dataset_id: None, validity: BackupValidity::Unknown, reason: Some(reason) };
     if !is_regular_file(path) {
-        return CopyProbe {
-            dataset_id: None,
-            validity: BackupValidity::Unknown,
-            reason: Some("Файл копии не найден или не является обычным файлом".into()),
-        };
+        return unknown("Копия недоступна".into());
     }
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) => {
-            return CopyProbe {
-                dataset_id: None,
-                validity: BackupValidity::Unknown,
-                reason: Some(format!("Не удалось прочитать сведения о копии: {error}")),
-            }
-        }
-    };
-    if meta.len() == 0 {
-        return CopyProbe {
-            dataset_id: None,
+    let dataset_id = with_read_only_no_sidecars(path, current_dataset_id).ok();
+    match crate::db::restore::verify_restore_source(path) {
+        Ok(()) if dataset_id.is_some() => CopyProbe { dataset_id, validity: BackupValidity::Valid, reason: None },
+        Ok(()) => unknown("Не удалось определить набор данных".into()),
+        Err(error) => CopyProbe {
+            dataset_id,
             validity: BackupValidity::Invalid,
-            reason: Some("Копия пустая: файл нулевого размера".into()),
-        };
-    }
-    let wal = sidecar_path(path, "-wal");
-    let shm = sidecar_path(path, "-shm");
-    let had_wal = wal.exists();
-    let had_shm = shm.exists();
-    let mut dataset: Option<String> = None;
-    let outcome = (|| -> Result<String, ProbeFailure> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| ProbeFailure::Unknown(format!("Не удалось открыть копию базы: {e}")))?;
-        count_verify();
-        let integrity: String = conn
-            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-            .map_err(|e| ProbeFailure::Unknown(format!("Проверка целостности не выполнена: {e}")))?;
-        if integrity != "ok" {
-            return Err(ProbeFailure::Invalid(format!("Копия повреждена: {integrity}")));
-        }
-        let mut stmt = conn
-            .prepare("PRAGMA foreign_key_check")
-            .map_err(|e| ProbeFailure::Unknown(format!("Ошибка проверки внешних ключей: {e}")))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| ProbeFailure::Unknown(format!("Ошибка проверки внешних ключей: {e}")))?;
-        if rows
-            .next()
-            .map_err(|e| ProbeFailure::Unknown(e.to_string()))?
-            .is_some()
-        {
-            return Err(ProbeFailure::Invalid(
-                "Копия содержит нарушения внешних ключей".into(),
-            ));
-        }
-        drop(rows);
-        drop(stmt);
-        // The set of the copy is read before the check of the mandatory rows:
-        // the ownership of the copy and its usability are separate things
-        // (F02).
-        let dataset_id: String = conn
-            .query_row("SELECT dataset_id FROM meta WHERE id = 1", [], |row| row.get(0))
-            .map_err(|e| ProbeFailure::Invalid(format!("Нет набора данных копии: {e}")))?;
-        if dataset_id.trim().is_empty() {
-            return Err(ProbeFailure::Invalid("В копии не указан набор данных".into()));
-        }
-        dataset = Some(dataset_id.clone());
-        let meta_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))
-            .map_err(|e| ProbeFailure::Invalid(format!("Нет метаданных копии: {e}")))?;
-        if meta_count != 1 {
-            return Err(ProbeFailure::Invalid(format!(
-                "Записей метаданных {meta_count}, ожидалась 1"
-            )));
-        }
-        let settings_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM workspace_settings", [], |row| row.get(0))
-            .map_err(|e| ProbeFailure::Invalid(format!("Нет настроек копии: {e}")))?;
-        if settings_count != 1 {
-            return Err(ProbeFailure::Invalid(format!(
-                "Записей настроек рабочего пространства {settings_count}, ожидалась 1"
-            )));
-        }
-        Ok(dataset_id)
-    })();
-    if !had_wal {
-        let _ = std::fs::remove_file(&wal);
-    }
-    if !had_shm {
-        let _ = std::fs::remove_file(&shm);
-    }
-    match outcome {
-        Ok(dataset_id) => CopyProbe {
-            dataset_id: Some(dataset_id),
-            validity: BackupValidity::Valid,
-            reason: None,
-        },
-        Err(ProbeFailure::Invalid(reason)) => CopyProbe {
-            dataset_id: dataset,
-            validity: BackupValidity::Invalid,
-            reason: Some(reason),
-        },
-        Err(ProbeFailure::Unknown(reason)) => CopyProbe {
-            dataset_id: dataset,
-            validity: BackupValidity::Unknown,
-            reason: Some(reason),
+            reason: Some(error.0),
         },
     }
 }
@@ -613,7 +488,8 @@ pub fn probe_copy(path: &Path) -> CopyProbe {
 /// the copy and the size and the time of the file. It is used right before the
 /// deletion of a candidate: the file must still be the same one (F18).
 fn quick_identity(path: &Path) -> Result<(String, u64, SystemTime), String> {
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.file_type().is_file() { return Err("Тип файла изменился".into()); }
     let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
@@ -627,12 +503,20 @@ fn quick_identity(path: &Path) -> Result<(String, u64, SystemTime), String> {
 /// name are listed; symlinks, directories and unknown names are skipped. The
 /// ownership and the usability of every copy are checked once (F02).
 pub fn list_backups_for_dataset(dir: &Path, dataset_id: Option<&str>) -> Vec<BackupEntry> {
-    let mut entries: Vec<BackupEntry> = Vec::new();
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return entries;
-    };
-    for item in read.flatten() {
-        let path = item.path();
+    let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
+    checked_entries(read.flatten().map(|item| item.path()), dataset_id)
+}
+
+/// Scheduler reads only the days which can affect its decision.
+pub fn scheduled_entries(dir: &Path, days: &[String], dataset_id: &str) -> Vec<BackupEntry> {
+    let paths = days.iter().filter(|day| is_date_only(day))
+        .map(|day| dir.join(daily_file_name(day))).collect::<std::collections::BTreeSet<_>>();
+    checked_entries(paths.into_iter(), Some(dataset_id))
+}
+
+fn checked_entries(paths: impl Iterator<Item = PathBuf>, dataset_id: Option<&str>) -> Vec<BackupEntry> {
+    let mut entries = Vec::new();
+    for path in paths {
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|n| n.to_string()) else { continue };
         let Some(kind) = classify(&name) else { continue };
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
@@ -763,6 +647,13 @@ pub fn rotate_daily_copies_protected(
         return Ok(report);
     }
     let excess = usable.len() - keep;
+    // Do not discard history if a retained file disappeared during the scan.
+    for (path, name, size, modified) in &usable[excess..] {
+        if !matches!(quick_identity(path), Ok((id, len, time)) if id == dataset_id && len == *size && time == *modified) {
+            report.deferred.push(name.clone());
+            return Ok(report);
+        }
+    }
     for (path, name, size, modified) in usable.into_iter().take(excess) {
         if protect.map(|protected| protected == path).unwrap_or(false) {
             continue;
@@ -835,6 +726,10 @@ pub fn run_daily_backup_copy(conn: &Connection, dir: &Path, day: &str) -> Result
         }
     }
     let tmp = write_verified_tmp(conn, &dest)?;
+    if let Err(error) = crate::db::restore::verify_restore_source(&tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
     let size = publish_replace(&tmp, &dest, Some(&dataset_id))?;
     Ok(BackupEntry {
         path: dest,
@@ -876,7 +771,7 @@ pub fn run_manual_backup(conn: &Connection, dir: &Path, stamp: &str) -> Result<B
 /// daily copy was not made. A zero-size or unreadable file is not a copy.
 pub fn missed_backup_pending(dir: &Path, day: &str) -> bool {
     let path = dir.join(daily_file_name(day));
-    check_readable_copy(&path).is_err()
+    probe_copy(&path).validity != BackupValidity::Valid
 }
 
 /// The copy of the database is not encrypted: the file starts with the header

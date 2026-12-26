@@ -1,0 +1,2 @@
+finished Этап 1: 1 из 18 1 Review815 True
+returned Этап 1: 0 из 18 1  True

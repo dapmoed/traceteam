@@ -15,6 +15,7 @@ import { openIssue } from '../integrations/jiraLink';
 import { isTauriRuntime } from './runtime';
 import {
   validateSnapshot,
+  validatePayloadStructure,
   type ManifestV1,
   type SnapshotV1,
   type TrustedSource,
@@ -107,7 +108,7 @@ function readVersionedPair(
   const metaText = store.getItem(versionMetaKey(pointer.version));
   if (copyText === null || metaText === null) return null;
   try {
-    const snapshot = JSON.parse(copyText) as SnapshotV1;
+    const snapshot = parseSnapshotJson(copyText);
     const meta = JSON.parse(metaText) as {
       lastSuccessAt?: unknown;
       rev?: unknown;
@@ -164,22 +165,14 @@ export function readCopy(): SnapshotV1 | null {
   if (store.getItem(PHONE_ACTIVE_KEY) !== null) {
     return readVersionedPair(store)?.snapshot ?? null;
   }
-  const raw = store.getItem(PHONE_COPY_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as SnapshotV1) : null;
-  } catch {
-    return null;
-  }
+  return parseSnapshotJson(store.getItem(PHONE_COPY_KEY));
 }
 
 /** The work set of the stored copy, or null when there is no copy. */
 export function readWorkspace(): Workspace | null {
   const copy = readCopy();
   if (!copy) return null;
-  const payload = copy.payload as Workspace | null;
-  return payload && typeof payload === 'object' ? payload : null;
+  return copy.payload as Workspace;
 }
 
 let versionCounter = 0;
@@ -421,7 +414,9 @@ function parseSnapshotJson(raw: unknown): SnapshotV1 | null {
     ) {
       return null;
     }
-    return v as unknown as SnapshotV1;
+    const copy = v as unknown as SnapshotV1;
+    if (copy.schemaVersion !== 1 || !validatePayloadStructure(copy.payload, copy).ok) return null;
+    return { ...copy, payload: { asOfDay: copy.asOfDay, ...(copy.payload as object) } };
   } catch {
     return null;
   }

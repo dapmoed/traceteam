@@ -586,6 +586,10 @@ pub fn publish_snapshot_version(
             .map_err(|e| SyncError::new("COPY_FAILED", format!("Не удалось проверить метаданные: {e}")))?;
         if sha256_hex(&stored_copy) != copy_sha
             || parsed_meta.copy_sha256 != copy_sha
+            || parsed_snapshot.payload != snapshot.payload
+            || parsed_snapshot.dataset_id != snapshot.dataset_id
+            || parsed_snapshot.schema_version != snapshot.schema_version
+            || parsed_snapshot.server_id != snapshot.server_id
             || parsed_snapshot.rev != snapshot.rev
             || parsed_snapshot.generation_id != snapshot.generation_id
             || parsed_snapshot.as_of_day != snapshot.as_of_day
@@ -687,6 +691,14 @@ struct LocalState {
     intact: bool,
 }
 
+pub fn copy_file_digest(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
+}
+
 fn load_local_state(copy_path: &Path, meta_path: &Path) -> LocalState {
     let dir = parent_of(copy_path);
     if dir.join(PHONE_ACTIVE_FILE).exists() {
@@ -703,8 +715,7 @@ fn load_local_state(copy_path: &Path, meta_path: &Path) -> LocalState {
                 return None;
             }
             let meta: PhoneSyncMeta = serde_json::from_str(&meta_text).ok()?;
-            let copy_bytes = std::fs::read(&copy_file).ok()?;
-            let copy_sha = count_copy_hash(sha256_hex(&copy_bytes));
+            let copy_sha = count_copy_hash(copy_file_digest(&copy_file).ok()?);
             if pointer.copy_sha256.is_empty() || pointer.copy_sha256 != copy_sha {
                 return None;
             }

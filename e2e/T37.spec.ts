@@ -404,8 +404,8 @@ test('R22 the card shows Russian labels and dates and opens only the validated J
   const snapshot = {
     schemaVersion: 1,
     serverId: 'srv-1',
-    datasetId: 'dataset-1',
-    generationId: 'generation-1',
+    datasetId: ws.datasetId,
+    generationId: ws.generationId,
     rev: 12,
     createdAt: '2026-12-09T10:00:00Z',
     asOfDay: '2026-12-09',
@@ -655,12 +655,12 @@ test('T37 the real phone branch reads the stored copy and takes the day and them
   const snapshot = {
     schemaVersion: 1,
     serverId: 'srv-1',
-    datasetId: 'dataset-1',
-    generationId: 'generation-1',
+    datasetId: ws.datasetId,
+    generationId: ws.generationId,
     rev: 12,
     createdAt: '2026-12-09T10:00:00Z',
     asOfDay: '2026-12-10',
-    payload: ws,
+    payload: { ...ws, asOfDay: '2026-12-10' },
   };
   await context.addInitScript((copy) => {
     localStorage.setItem('traceteam.phone.copy', JSON.stringify(copy));
@@ -703,4 +703,22 @@ test('T37 the real phone branch reads the stored copy and takes the day and them
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await context.setOffline(false);
   await context.close();
+});
+
+test('G09 G12 planner actions fit on small phones and week rows select without changing the day', async ({page}) => {
+  await openPhone(page);
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({width, height: 667});
+    for (const id of ['phone-person-select', 'phone-day-today', 'phone-exact-day']) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.getByTestId('phone-exact-day').click();
+  await page.locator('.phone-week-name').filter({hasText:'Сидоров'}).click();
+  await expect(page.getByTestId('phone-selected')).toContainText('9 декабря');
+  await expect(page.getByTestId('phone-task-TT-127')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(430);
 });

@@ -1,0 +1,20 @@
+stdout | tests/components/review815.test.tsx > R06 source of the restore is bound to folder and content version > review815 delayed run from A overrides B
+[
+  {
+    folder: '/B',
+    source: '/A/traceteam-2026-12-09.db',
+    expected: 'fp-/B-1'
+  }
+]
+
+stdout | tests/components/review815.test.tsx > R06 source of the restore is bound to folder and content version > review815 a file replaced after the check requires a new confirmation
+consent remains true
+
+ ✓ tests/components/review815.test.tsx > R06 source of the restore is bound to folder and content version > review815 delayed run from A overrides B 35ms
+ ✓ tests/components/review815.test.tsx > R06 source of the restore is bound to folder and content version > review815 status failure 40ms
+ ✓ tests/components/review815.test.tsx > R06 source of the restore is bound to folder and content version > review815 a file replaced after the check requires a new confirmation 12ms
+ ✓ tests/components/review815.test.tsx > review815 snapshot 0ms
+ ✓ tests/components/review815.test.tsx > review815 edit 5ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
