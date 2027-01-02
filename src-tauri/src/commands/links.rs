@@ -1,4 +1,5 @@
 //! Jira key/link validation and safe opening (C4, T12). No Jira API requests are made.
+#[cfg(desktop)]
 use rusqlite::{params, Connection};
 use url::Url;
 
@@ -133,6 +134,7 @@ pub fn validate_open_url(url: &str, base_url: &str) -> Result<String, AppErrorDt
 }
 
 /// Duplicate key warning for forms: warns but never blocks saving.
+#[cfg(desktop)]
 pub fn duplicate_key_warning(conn: &Connection, key: &str, exclude_task_id: Option<&str>) -> rusqlite::Result<Option<String>> {
     let Some(normalized) = normalize_issue_key(key) else {
         return Ok(None);
@@ -150,6 +152,7 @@ pub fn duplicate_key_warning(conn: &Connection, key: &str, exclude_task_id: Opti
 }
 
 /// Opens a validated Jira issue link in the system browser.
+#[cfg(desktop)]
 #[tauri::command]
 pub fn open_jira_issue(base_url: String, key: String) -> Result<String, AppErrorDto> {
     let url = format_issue_url(&base_url, &key)?;
